@@ -34,7 +34,7 @@ export default function Home() {
   const [chats, setChats] = useState([]);
   const [activeId, setActiveId] = useState(null);
   const [input, setInput] = useState("");
-  const [model, setModel] = useState("arena-auto");
+  const [model, setModel] = useState("openai/gpt-oss-20b");
   const [models, setModels] = useState([]);
   const [isStreaming, setIsStreaming] = useState(false);
   const [error, setError] = useState("");
@@ -175,7 +175,7 @@ export default function Home() {
     if (activeId === id) setActiveId(null);
   }
 
-  const displayModel = model === "arena-auto" ? "Arena Auto" : (models.find((item) => item.id === model)?.name || model);
+  const displayModel = models.find((item) => item.id === model)?.name || "GPT-OSS 20B · free tier";
 
   return (
     <main className="app-shell">
@@ -199,7 +199,7 @@ export default function Home() {
           ))}
         </div>
         <div className="sidebar-bottom">
-          <div className="connection-pill"><span className="connection-dot" /><span>Powered by Arena API</span></div>
+          <div className="connection-pill"><span className="connection-dot" /><span>Open weights · Groq</span></div>
           <div className="user-card"><div className="avatar">K</div><div className="user-meta"><strong>Your space</strong><span>Personal assistant</span></div><span className="user-menu">···</span></div>
         </div>
       </aside>
@@ -217,8 +217,7 @@ export default function Home() {
                 <button className="click-away" aria-label="Close model menu" onClick={() => setModelsOpen(false)} />
                 <div className="model-menu">
                   <p className="model-menu-label">CHOOSE A MODEL</p>
-                  <button className={`model-option ${model === "arena-auto" ? "model-selected" : ""}`} onClick={() => { setModel("arena-auto"); setModelsOpen(false); }}><span>Arena Auto</span><small>Let Arena route your request</small></button>
-                  {models.map((item) => <button key={item.id} className={`model-option ${model === item.id ? "model-selected" : ""}`} onClick={() => { setModel(item.id); setModelsOpen(false); }}><span>{item.name}</span><small>{item.id}</small></button>)}
+                  {models.map((item) => <button key={item.id} className={`model-option ${model === item.id ? "model-selected" : ""}`} onClick={() => { setModel(item.id); setModelsOpen(false); }}><span>{item.name}</span><small>Open-weight model · Groq free tier</small></button>)}
                   {!models.length && <p className="models-hint">Add your API key to load your available models.</p>}
                 </div>
               </>}
