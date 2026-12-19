@@ -16,6 +16,14 @@ Keep the key in `.env.local` or a hosting secrets manager. Never expose it in br
 
 For Vercel, add `OPENROUTER_API_KEY` under Project Settings → Environment Variables for Preview and Production, then redeploy.
 
+## Free-model discovery sources
+
+- [ClawLabsAI/free-ai-models](https://github.com/ClawLabsAI/free-ai-models) publishes rankings and provider data-use notes. Katfish still verifies any selectable model against OpenRouter's live catalog and requires a zero-priced `:free` endpoint before sending a request.
+- [surendranb/free-inference](https://github.com/surendranb/free-inference) catalogs many providers, but their access types and terms differ: some require separate API keys, trial credits, promotional quotas, or payment verification. These are not automatically exposed as chat models; a listing alone does not guarantee ongoing $0 access.
+- [xtekky/gpt4free](https://github.com/xtekky/gpt4free) is not used as a production provider. Its community adapters can vary in availability, authenticity, and provider terms, so a listed model is not proof of reliable or authorized free inference.
+
+To honor the no-payment requirement, the picker only routes through OpenRouter's free router or a currently zero-priced `:free` chat model. Do not add trial-credit or paid-fallback providers without explicitly changing that requirement.
+
 ## Scope
 
 The app provides free-model choices (including open-weight models such as community-hosted Llama, Qwen, and DeepSeek variants when available). These are not copies of Claude or GPT-6.3 Astra. Image generation, voice, web search, and external integrations are not wired in yet.
