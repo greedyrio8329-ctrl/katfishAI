@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getFreeTextModels } from "../../../lib/openrouter.js";
+import { getGroqFreeModels, GROQ_FREE_MODELS } from "../../../lib/groq.js";
 import { SYSTEM_PROMPT } from "../../../lib/prompts.js";
 
 export const runtime = "nodejs";
@@ -7,14 +8,6 @@ export const runtime = "nodejs";
 const FREE_ROUTER = "openrouter/free";
 
 export async function POST(request) {
-  const apiKey = process.env.OPENROUTER_API_KEY;
-  if (!apiKey) {
-    return NextResponse.json(
-      { error: "Add OPENROUTER_API_KEY to Vercel Environment Variables, then redeploy." },
-      { status: 503 },
-    );
-  }
-
   let payload;
   try {
     payload = await request.json();
@@ -27,13 +20,36 @@ export async function POST(request) {
     return NextResponse.json({ error: "Send between 1 and 60 messages." }, { status: 400 });
   }
 
-  if (typeof model !== "string" || (model !== FREE_ROUTER && !model.endsWith(":free"))) {
-    return NextResponse.json({ error: "Katfish only allows free models." }, { status: 400 });
+  const isOpenRouterFreeModel = typeof model === "string"
+    && (model === FREE_ROUTER || model.endsWith(":free"));
+  const groqModelId = typeof model === "string" && model.startsWith("groq:")
+    ? model.slice("groq:".length)
+    : null;
+  const isAllowedGroqModel = groqModelId && GROQ_FREE_MODELS.has(groqModelId);
+
+  if (!isOpenRouterFreeModel && !isAllowedGroqModel) {
+    return NextResponse.json({ error: "Katfish only allows its verified free-model options." }, { status: 400 });
   }
-  if (model !== FREE_ROUTER) {
+
+  const provider = isAllowedGroqModel ? "Groq" : "OpenRouter";
+  const apiKey = isAllowedGroqModel ? process.env.GROQ_API_KEY : process.env.OPENROUTER_API_KEY;
+  if (!apiKey) {
+    const keyName = isAllowedGroqModel ? "GROQ_API_KEY" : "OPENROUTER_API_KEY";
+    return NextResponse.json(
+      { error: `Add ${keyName} to Vercel Environment Variables, then redeploy.` },
+      { status: 503 },
+    );
+  }
+
+  if (isAllowedGroqModel) {
+    const availableModels = await getGroqFreeModels();
+    if (!availableModels.some((item) => item.id === model)) {
+      return NextResponse.json({ error: "That Groq free-tier model is not currently available for this account." }, { status: 400 });
+    }
+  } else if (model !== FREE_ROUTER) {
     const availableModels = await getFreeTextModels();
     if (!availableModels.some((item) => item.id === model)) {
-      return NextResponse.json({ error: "That free model is not currently available. Choose another from the model menu." }, { status: 400 });
+      return NextResponse.json({ error: "That free OpenRouter model is not currently available. Choose another from the model menu." }, { status: 400 });
     }
   }
 
@@ -48,17 +64,24 @@ export async function POST(request) {
     safeMessages.push({ role: message.role, content: message.content });
   }
 
+  const isGroq = Boolean(isAllowedGroqModel);
+  const endpoint = isGroq
+    ? "https://api.groq.com/openai/v1/chat/completions"
+    : "https://openrouter.ai/api/v1/chat/completions";
+
   try {
-    const upstream = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+    const upstream = await fetch(endpoint, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${apiKey}`,
         "Content-Type": "application/json",
-        "HTTP-Referer": "https://katfishai.vercel.app",
-        "X-Title": "Katfish AI",
+        ...(isGroq ? {} : {
+          "HTTP-Referer": "https://katfishai.vercel.app",
+          "X-Title": "Katfish AI",
+        }),
       },
       body: JSON.stringify({
-        model,
+        model: isGroq ? groqModelId : model,
         messages: [{ role: "system", content: SYSTEM_PROMPT }, ...safeMessages],
         stream: true,
       }),
@@ -67,7 +90,7 @@ export async function POST(request) {
 
     if (!upstream.ok) {
       const detail = await upstream.text();
-      let message = `OpenRouter returned an error (${upstream.status}).`;
+      let message = `${provider} returned an error (${upstream.status}).`;
       try {
         message = JSON.parse(detail)?.error?.message || message;
       } catch {}
@@ -83,6 +106,6 @@ export async function POST(request) {
       },
     });
   } catch {
-    return NextResponse.json({ error: "Could not connect to OpenRouter. Check your connection and try again." }, { status: 502 });
+    return NextResponse.json({ error: `Could not connect to ${provider}. Check your connection and try again.` }, { status: 502 });
   }
 }

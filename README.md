@@ -1,6 +1,6 @@
 # Katfish AI
 
-A personal all-purpose chat app that offers only free OpenRouter models. It defaults to OpenRouter's `openrouter/free` router, which selects only free models; the server only accepts that router or catalog entries ending in `:free` that currently advertise zero input and output token pricing. It never configures a paid-model fallback.
+A personal all-purpose chat app that offers free OpenRouter models and, when configured, a short allowlist of Groq free-tier models. It defaults to OpenRouter's `openrouter/free` router, which selects only free models; the server only accepts that router or catalog entries ending in `:free` that currently advertise zero input and output token pricing. Groq model choices are restricted to GPT-OSS 20B, GPT-OSS 120B, and Qwen 3.8 27B, and shown only when present in the live account catalog. Neither provider gets a paid-model fallback.
 
 ## Run locally
 
@@ -8,13 +8,16 @@ A personal all-purpose chat app that offers only free OpenRouter models. It defa
 2. Install dependencies with `npm install`.
 3. Copy `.env.example` to `.env.local`.
 4. Create an API key in [OpenRouter](https://openrouter.ai/keys), then set it as `OPENROUTER_API_KEY` in `.env.local`.
-5. Start the app with `npm run dev`.
+5. Optional: create a key for a Groq free-tier account and set `GROQ_API_KEY` in `.env.local` to enable the supported Groq free-tier models.
+6. Start the app with `npm run dev`.
 
-Keep the key in `.env.local` or a hosting secrets manager. Never expose it in browser code or commit it to Git. OpenRouter chat calls go from the server to OpenRouter's OpenAI-compatible endpoint (`https://openrouter.ai/api/v1/chat/completions`). Free models have low usage limits, may be busy or unavailable, and the catalog changes. OpenRouter says its free-model API quota is limited; see [free-model docs](https://openrouter.ai/docs/guides/routing/routers/free-router) and [rate-limit FAQ](https://openrouter.ai/docs/faq). To stay free, use only the built-in router or models marked `:free`; the app rejects paid model IDs.
+Keep keys in `.env.local` or a hosting secrets manager. Never expose them in browser code or commit them to Git. OpenRouter chat calls go from the server to OpenRouter's OpenAI-compatible endpoint (`https://openrouter.ai/api/v1/chat/completions`). Free models have low usage limits, may be busy or unavailable, and the catalog changes. OpenRouter says its free-model API quota is limited; see [free-model docs](https://openrouter.ai/docs/guides/routing/routers/free-router) and [rate-limit FAQ](https://openrouter.ai/docs/faq). To stay free, use only the built-in router or models marked `:free`; the app rejects paid model IDs.
+
+Groq is optional and requires `GROQ_API_KEY` in the server environment. Katfish exposes only the allowlisted GPT-OSS 20B, GPT-OSS 120B, and Qwen 3.8 27B IDs when the key's live model catalog includes them. Use a key associated with Groq's free tier; its usage limits apply, and exhausted limits can make requests fail. Katfish does not retry through another provider or switch to paid models. The app cannot inspect your Groq billing plan, so don't configure a paid-tier key if avoiding charges.
 
 ## Deploy
 
-For Vercel, add `OPENROUTER_API_KEY` under Project Settings → Environment Variables for Preview and Production, then redeploy.
+For Vercel, add `OPENROUTER_API_KEY` under Project Settings → Environment Variables for Preview and Production, then redeploy. To enable Groq, separately add `GROQ_API_KEY` for a Groq free-tier account and redeploy; don't add a key tied to a paid tier if avoiding charges.
 
 ## Free-model discovery sources
 
@@ -22,7 +25,7 @@ For Vercel, add `OPENROUTER_API_KEY` under Project Settings → Environment Vari
 - [surendranb/free-inference](https://github.com/surendranb/free-inference) catalogs many providers, but their access types and terms differ: some require separate API keys, trial credits, promotional quotas, or payment verification. These are not automatically exposed as chat models; a listing alone does not guarantee ongoing $0 access.
 - [xtekky/gpt4free](https://github.com/xtekky/gpt4free) is not used as a production provider. Its community adapters can vary in availability, authenticity, and provider terms, so a listed model is not proof of reliable or authorized free inference.
 
-To honor the no-payment requirement, OpenRouter options are restricted to `openrouter/free` or currently zero-priced `:free` chat models. Free endpoints can still have usage limits, be busy, or become unavailable; Katfish does not switch to paid models when that happens. Do not add trial-credit or paid-fallback providers without explicitly changing that requirement.
+To honor the no-payment requirement, OpenRouter options are restricted to `openrouter/free` or currently zero-priced `:free` chat models. Groq is limited to three explicitly allowlisted models on a free-tier account. Free endpoints can still have usage limits, be busy, or become unavailable; Katfish does not switch to paid models when that happens. Do not add trial-credit or paid-fallback providers without explicitly changing that requirement.
 
 ## Scope
 

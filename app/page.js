@@ -179,7 +179,9 @@ export default function Home() {
   const displayModel = models.find((item) => item.id === model)?.name || "Free Model Router";
   const query = modelQuery.trim().toLowerCase();
   const visibleModels = models.filter((item) => `${item.name} ${item.id}`.toLowerCase().includes(query));
-  const freeModelCount = models.filter((item) => item.id !== "openrouter/free").length;
+  const visibleOpenRouterModels = visibleModels.filter((item) => item.provider !== "groq");
+  const visibleGroqModels = visibleModels.filter((item) => item.provider === "groq");
+  const freeModelCount = models.filter((item) => item.provider !== "groq" && item.id !== "openrouter/free").length;
 
   return (
     <main className="app-shell">
@@ -203,7 +205,7 @@ export default function Home() {
           ))}
         </div>
         <div className="sidebar-bottom">
-          <div className="connection-pill"><span className="connection-dot" /><span>OpenRouter · free models only</span></div>
+          <div className="connection-pill"><span className="connection-dot" /><span>Free OpenRouter · Groq free tier</span></div>
           <div className="user-card"><div className="avatar">K</div><div className="user-meta"><strong>Your space</strong><span>Personal assistant</span></div><span className="user-menu">···</span></div>
         </div>
       </aside>
@@ -221,11 +223,16 @@ export default function Home() {
                 <button className="click-away" aria-label="Close model menu" onClick={() => setModelsOpen(false)} />
                 <div className="model-menu">
                   <input className="model-search" type="search" value={modelQuery} onChange={(event) => setModelQuery(event.target.value)} placeholder="Search model names…" aria-label="Search models" />
-                  <p className="model-menu-label">OPENROUTER FREE TEXT MODELS · {freeModelCount}</p>
-                  {visibleModels.map((item) => <button key={item.id} className={`model-option ${model === item.id ? "model-selected" : ""}`} onClick={() => { setModel(item.id); setModelsOpen(false); setModelQuery(""); }}><span>{item.name}</span><small>{item.id === "openrouter/free" ? "Automatically picks from free models only" : item.id}</small></button>)}
-                  {!models.length && <p className="models-hint">OpenRouter's free model catalog is unavailable right now. The free router can still be selected.</p>}
+                  <p className="model-menu-label">OPENROUTER FREE MODELS · {freeModelCount}</p>
+                  {visibleOpenRouterModels.map((item) => <button key={item.id} className={`model-option ${model === item.id ? "model-selected" : ""}`} onClick={() => { setModel(item.id); setModelsOpen(false); setModelQuery(""); }}><span>{item.name}</span><small>{item.id === "openrouter/free" ? "Automatically picks from free models only" : item.id}</small></button>)}
+                  {!models.some((item) => item.provider !== "groq") && <p className="models-hint">OpenRouter's free model catalog is unavailable right now. The free router can still be selected.</p>}
+                  {!!visibleGroqModels.length && <>
+                    <p className="model-menu-label groq-label">GROQ FREE-TIER MODELS · {visibleGroqModels.length}</p>
+                    {visibleGroqModels.map((item) => <button key={item.id} className={`model-option ${model === item.id ? "model-selected" : ""}`} onClick={() => { setModel(item.id); setModelsOpen(false); setModelQuery(""); }}><span>{item.name}</span><small>{item.upstreamId}</small></button>)}
+                    <p className="models-hint">Groq free-tier limits apply. Requests stop on errors; Katfish never falls back to a paid provider.</p>
+                  </>}
                   {!!models.length && !visibleModels.length && <p className="models-hint">No models match that search.</p>}
-                  <p className="models-hint">OpenRouter free endpoints can be rate-limited or temporarily unavailable.</p>
+                  <p className="models-hint">Free endpoints can be rate-limited or temporarily unavailable.</p>
                 </div>
               </>}
             </div>
