@@ -1,5 +1,6 @@
 "use client";
 
+import Script from "next/script";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 const starterPrompts = [
@@ -37,6 +38,11 @@ export default function Home() {
   const [model, setModel] = useState("openrouter/free");
   const [models, setModels] = useState([]);
   const [modelQuery, setModelQuery] = useState("");
+  const [puterReady, setPuterReady] = useState(false);
+  const [puterConnected, setPuterConnected] = useState(false);
+  const [puterLoading, setPuterLoading] = useState(false);
+  const [puterModels, setPuterModels] = useState([]);
+  const [puterError, setPuterError] = useState("");
   const [isStreaming, setIsStreaming] = useState(false);
   const [error, setError] = useState("");
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -53,7 +59,63 @@ export default function Home() {
     fetch("/api/models").then((res) => res.json()).then((data) => {
       if (Array.isArray(data.models)) setModels(data.models);
     }).catch(() => {});
+    if (window.puter) setPuterReady(true);
   }, []);
+
+  const loadPuterModels = useCallback(async () => {
+    if (!window.puter) throw new Error("Puter.js has not loaded yet.");
+    const catalog = await window.puter.ai.listModels();
+    const actualModels = (Array.isArray(catalog) ? catalog : []).flatMap((item) => {
+      const identity = [item.provider, item.name, item.id, item.puterId].filter(Boolean).join(" ").toLowerCase();
+      const isClaude = identity.includes("anthropic") || identity.includes("claude");
+      const isGpt = identity.includes("openai") || /\bgpt[- .]?\d/i.test(identity);
+      if (!isClaude && !isGpt) return [];
+      const upstreamId = item.puterId || item.id;
+      if (!upstreamId) return [];
+      return [{
+        id: `puter:${upstreamId}`,
+        upstreamId,
+        name: item.name || item.id,
+        family: isClaude ? "Claude · Anthropic" : "GPT · OpenAI",
+      }];
+    });
+    const uniqueModels = [...new Map(actualModels.map((item) => [item.id, item])).values()]
+      .sort((a, b) => a.name.localeCompare(b.name));
+    if (!uniqueModels.length) throw new Error("Puter did not return any Claude or GPT models.");
+    setPuterModels(uniqueModels);
+    setPuterConnected(true);
+  }, []);
+
+  useEffect(() => {
+    if (!puterReady || !window.puter) return;
+    let cancelled = false;
+    const restorePuterSession = async () => {
+      try {
+        if (window.puter.auth.isSignedIn() && !cancelled) await loadPuterModels();
+      } catch (loadError) {
+        if (!cancelled) setPuterError(loadError.message || "Could not load Puter models.");
+      }
+    };
+    restorePuterSession();
+    return () => { cancelled = true; };
+  }, [puterReady, loadPuterModels]);
+
+  async function connectPuter() {
+    setPuterError("");
+    if (!puterReady || !window.puter) {
+      setPuterError("Puter.js is still loading. Try again in a moment.");
+      return;
+    }
+    setPuterLoading(true);
+    try {
+      await window.puter.auth.signIn();
+      await loadPuterModels();
+    } catch (connectError) {
+      setPuterError(connectError?.msg || connectError?.message || "Could not connect to Puter.");
+    } finally {
+      setPuterLoading(false);
+    }
+  }
 
   useEffect(() => {
     try { localStorage.setItem("katfish-chats", JSON.stringify(chats)); } catch {}
@@ -100,21 +162,6 @@ export default function Home() {
     const controller = new AbortController();
     abortRef.current = controller;
     try {
-      const response = await fetch("/api/chat", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ model, messages: nextMessages }),
-        signal: controller.signal,
-      });
-      if (!response.ok) {
-        const data = await response.json().catch(() => ({}));
-        throw new Error(data.error || `Request failed (${response.status}).`);
-      }
-      if (!response.body) throw new Error("This browser could not open the response stream.");
-
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
       let answer = "";
       const updateAnswer = (value) => {
         answer = value;
@@ -123,31 +170,59 @@ export default function Home() {
           : chat));
       };
 
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split("\n");
-        buffer = lines.pop() || "";
-        for (const line of lines) {
-          if (!line.startsWith("data:")) continue;
-          const data = line.slice(5).trim();
-          if (!data || data === "[DONE]") continue;
-          try {
-            const event = JSON.parse(data);
-            if (event.error?.message) throw new Error(event.error.message);
-            const delta = event.choices?.[0]?.delta?.content;
-            if (typeof delta === "string") updateAnswer(answer + delta);
-          } catch (parseError) {
-            if (parseError instanceof SyntaxError) continue;
-            throw parseError;
+      if (model.startsWith("puter:")) {
+        const selectedPuterModel = puterModels.find((item) => item.id === model);
+        if (!window.puter || !selectedPuterModel) throw new Error("Connect Puter and choose one of its listed Claude or GPT models first.");
+        const stream = await window.puter.ai.chat(
+          [{ role: "system", content: SYSTEM_PROMPT }, ...nextMessages],
+          { model: selectedPuterModel.upstreamId, stream: true, signal: controller.signal, fallback: false },
+        );
+        for await (const part of stream) {
+          if (part.type === "error") throw new Error(part.message || "Puter could not complete the request.");
+          if (part.type === "text" && typeof part.text === "string") updateAnswer(answer + part.text);
+        }
+      } else {
+        const response = await fetch("/api/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ model, messages: nextMessages }),
+          signal: controller.signal,
+        });
+        if (!response.ok) {
+          const data = await response.json().catch(() => ({}));
+          throw new Error(data.error || `Request failed (${response.status}).`);
+        }
+        if (!response.body) throw new Error("This browser could not open the response stream.");
+
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split("\n");
+          buffer = lines.pop() || "";
+          for (const line of lines) {
+            if (!line.startsWith("data:")) continue;
+            const data = line.slice(5).trim();
+            if (!data || data === "[DONE]") continue;
+            try {
+              const event = JSON.parse(data);
+              if (event.error?.message) throw new Error(event.error.message);
+              const delta = event.choices?.[0]?.delta?.content;
+              if (typeof delta === "string") updateAnswer(answer + delta);
+            } catch (parseError) {
+              if (parseError instanceof SyntaxError) continue;
+              throw parseError;
+            }
           }
         }
       }
       if (!answer) updateAnswer("I didn't receive a response. Please try again.");
     } catch (requestError) {
-      if (requestError.name !== "AbortError") {
-        setError(requestError.message || "Something went wrong. Please try again.");
+      if (requestError?.name !== "AbortError") {
+        setError(requestError?.msg || requestError?.message || "Something went wrong. Please try again.");
         setChats((current) => current.map((chat) => chat.id === chatId
           ? { ...chat, messages: chat.messages.at(-1)?.content ? chat.messages : chat.messages.slice(0, -1) }
           : chat));
@@ -156,7 +231,7 @@ export default function Home() {
       setIsStreaming(false);
       abortRef.current = null;
     }
-  }, [activeId, chats, input, isStreaming, model]);
+  }, [activeId, chats, input, isStreaming, model, puterModels]);
 
   function onSubmit(event) {
     event.preventDefault();
@@ -176,12 +251,16 @@ export default function Home() {
     if (activeId === id) setActiveId(null);
   }
 
-  const displayModel = models.find((item) => item.id === model)?.name || "Free Model Router";
-  const visibleModels = models.filter((item) => `${item.name} ${item.id}`.toLowerCase().includes(modelQuery.trim().toLowerCase()));
+  const selectedPuterModel = puterModels.find((item) => item.id === model);
+  const displayModel = selectedPuterModel?.name || models.find((item) => item.id === model)?.name || "Free Model Router";
+  const query = modelQuery.trim().toLowerCase();
+  const visibleModels = models.filter((item) => `${item.name} ${item.id}`.toLowerCase().includes(query));
+  const visiblePuterModels = puterModels.filter((item) => `${item.name} ${item.id} ${item.family}`.toLowerCase().includes(query));
   const freeModelCount = models.filter((item) => item.id !== "openrouter/free").length;
 
   return (
     <main className="app-shell">
+      <Script src="https://js.puter.com/v2/" strategy="afterInteractive" onReady={() => setPuterReady(true)} onError={() => setPuterError("Could not load Puter.js. Free OpenRouter models are still available.")} />
       {sidebarOpen && <button className="mobile-scrim" aria-label="Close menu" onClick={() => setSidebarOpen(false)} />}
       <aside className={`sidebar ${sidebarOpen ? "sidebar-open" : ""}`}>
         <div className="brand-row">
@@ -202,7 +281,7 @@ export default function Home() {
           ))}
         </div>
         <div className="sidebar-bottom">
-          <div className="connection-pill"><span className="connection-dot" /><span>Free models · OpenRouter</span></div>
+          <div className="connection-pill"><span className="connection-dot" /><span>Free OpenRouter · optional Puter</span></div>
           <div className="user-card"><div className="avatar">K</div><div className="user-meta"><strong>Your space</strong><span>Personal assistant</span></div><span className="user-menu">···</span></div>
         </div>
       </aside>
@@ -219,12 +298,18 @@ export default function Home() {
               {modelsOpen && <>
                 <button className="click-away" aria-label="Close model menu" onClick={() => setModelsOpen(false)} />
                 <div className="model-menu">
-                  <p className="model-menu-label">ALL FREE TEXT MODELS · {freeModelCount}</p>
-                  <input className="model-search" type="search" value={modelQuery} onChange={(event) => setModelQuery(event.target.value)} placeholder="Search models…" aria-label="Search free models" />
+                  <input className="model-search" type="search" value={modelQuery} onChange={(event) => setModelQuery(event.target.value)} placeholder="Search model names…" aria-label="Search models" />
+                  <p className="model-menu-label">CLAUDE & GPT VIA PUTER</p>
+                  {visiblePuterModels.map((item) => <button key={item.id} className={`model-option ${model === item.id ? "model-selected" : ""}`} onClick={() => { setModel(item.id); setModelsOpen(false); setModelQuery(""); }}><span>{item.name}</span><small>{item.family} · {item.upstreamId}</small></button>)}
+                  {!puterConnected && <button className="puter-connect-button" onClick={connectPuter} disabled={puterLoading || !puterReady}>{puterLoading ? "Connecting…" : puterReady ? "Connect Puter to load Claude & GPT" : "Loading Puter…"}</button>}
+                  {puterConnected && !visiblePuterModels.length && <p className="models-hint">No Claude or GPT models match that search.</p>}
+                  <p className="puter-disclaimer">Puter uses your own account’s limited monthly free allowance, not unlimited free access. If it’s exhausted, cancel any upgrade prompt to avoid paying. Katfish disables provider fallbacks.</p>
+                  {puterError && <p className="puter-error">{puterError}</p>}
+                  <p className="model-menu-label puter-label">OPENROUTER FREE TEXT MODELS · {freeModelCount}</p>
                   {visibleModels.map((item) => <button key={item.id} className={`model-option ${model === item.id ? "model-selected" : ""}`} onClick={() => { setModel(item.id); setModelsOpen(false); setModelQuery(""); }}><span>{item.name}</span><small>{item.id === "openrouter/free" ? "Automatically picks from free models only" : item.id}</small></button>)}
-                  {!models.length && <p className="models-hint">Free model catalog is unavailable right now. The free router can still be selected.</p>}
-                  {!!models.length && !visibleModels.length && <p className="models-hint">No free models match that search.</p>}
-                  <p className="models-hint">Free endpoints can be rate-limited or temporarily unavailable.</p>
+                  {!models.length && <p className="models-hint">OpenRouter's free model catalog is unavailable right now. The free router can still be selected.</p>}
+                  {!!models.length && !visibleModels.length && !visiblePuterModels.length && <p className="models-hint">No models match that search.</p>}
+                  <p className="models-hint">OpenRouter free endpoints can be rate-limited or temporarily unavailable.</p>
                 </div>
               </>}
             </div>
