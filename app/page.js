@@ -491,12 +491,22 @@ export default function Home() {
       setVoiceStatus("Voice input stopped.");
       return;
     }
+    if (!window.isSecureContext) {
+      setVoiceStatus("Microphone access requires a secure HTTPS connection. Open Katfish over HTTPS and retry.");
+      return;
+    }
     const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!Recognition) {
       setVoiceStatus("Voice input isn’t supported in this browser. You can still type your message.");
       return;
     }
-    const recognition = new Recognition();
+    let recognition;
+    try {
+      recognition = new Recognition();
+    } catch {
+      setVoiceStatus("Voice input is blocked by this browser. Try Chrome or Edge and allow microphone access.");
+      return;
+    }
     recognition.lang = navigator.language || "en-US";
     recognition.continuous = false;
     recognition.interimResults = false;
@@ -512,12 +522,20 @@ export default function Home() {
       }
     };
     recognition.onerror = (event) => {
+      setIsListening(false);
+      recognitionRef.current = null;
       if (event.error === "not-allowed" || event.error === "service-not-allowed") {
-        setVoiceStatus("Microphone access was denied. Allow it in your browser settings to use voice input.");
+        setVoiceStatus("Microphone or speech permission was denied. Allow microphone access for this site in your browser settings, then retry.");
       } else if (event.error === "no-speech") {
-        setVoiceStatus("No speech detected. Tap the microphone and try again.");
+        setVoiceStatus("No speech detected. Check your microphone, tap the mic, and try again.");
+      } else if (event.error === "audio-capture") {
+        setVoiceStatus("No microphone was detected. Connect or enable a microphone, then retry.");
+      } else if (event.error === "network") {
+        setVoiceStatus("Your browser’s speech service could not connect. Check your connection or try voice input in Chrome or Edge.");
+      } else if (event.error === "language-not-supported") {
+        setVoiceStatus(`Your browser’s speech service doesn’t support ${recognition.lang}. Try changing your browser language.`);
       } else if (event.error !== "aborted") {
-        setVoiceStatus("Voice input couldn’t start. You can type your message instead.");
+        setVoiceStatus(`Voice input failed (${event.error || "unknown error"}). Check microphone permissions or try Chrome/Edge.`);
       }
     };
     recognition.onend = () => {
@@ -529,10 +547,16 @@ export default function Home() {
       recognition.start();
       setIsListening(true);
       setVoiceStatus("Starting microphone…");
-    } catch {
+    } catch (startError) {
       recognitionRef.current = null;
       setIsListening(false);
-      setVoiceStatus("Voice input couldn’t start. Check microphone permissions and try again.");
+      if (startError?.name === "NotAllowedError" || startError?.name === "SecurityError") {
+        setVoiceStatus("Microphone access was blocked. Allow microphone access for this site in your browser settings, then retry.");
+      } else if (startError?.name === "InvalidStateError") {
+        setVoiceStatus("Voice input is already starting. Wait a moment and try again.");
+      } else {
+        setVoiceStatus(`Voice input couldn’t start${startError?.name ? ` (${startError.name})` : ""}. Check microphone access or try Chrome/Edge.`);
+      }
     }
   }
 
