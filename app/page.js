@@ -2,6 +2,7 @@
 
 import Script from "next/script";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { SYSTEM_PROMPT } from "../lib/prompts.js";
 
 const starterPrompts = [
   { icon: "✦", title: "Help me learn", text: "Explain a topic I'm curious about in a simple, memorable way." },
