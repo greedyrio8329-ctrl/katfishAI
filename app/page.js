@@ -29,6 +29,7 @@ function Icon({ name, size = 18 }) {
     paperclip: <path d="m21.4 11.1-8.5 8.5a5.5 5.5 0 0 1-7.8-7.8l9.2-9.2a3.7 3.7 0 0 1 5.2 5.2l-9.2 9.2a1.8 1.8 0 0 1-2.6-2.6l8.5-8.5"/>,
     mic: <><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M9 21h6"/></>,
     volume: <><path d="M11 5 6 9H3v6h3l5 4V5Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/></>,
+    settings: <><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></>,
   };
   return <svg {...common}>{paths[name]}</svg>;
 }
@@ -82,6 +83,9 @@ export default function Home() {
   const localChatsRef = useRef([]);
   const [memoryOpen, setMemoryOpen] = useState(false);
   const [memoryText, setMemoryText] = useState("");
+  const [instructionsOpen, setInstructionsOpen] = useState(false);
+  const [customInstructions, setCustomInstructions] = useState("");
+  const [instructionsStatus, setInstructionsStatus] = useState("");
   const [memoryBusy, setMemoryBusy] = useState(false);
   const [memoryStatus, setMemoryStatus] = useState("");
   const endRef = useRef(null);
@@ -109,6 +113,9 @@ export default function Home() {
       localStorage.removeItem("katfish-chats");
     }
     localChatsRef.current = saved;
+    try {
+      setCustomInstructions(localStorage.getItem("katfish-custom-instructions") || "");
+    } catch {}
     setChatsLoaded(true);
     fetch("/api/models").then((res) => res.json()).then((data) => {
       if (Array.isArray(data.models)) setModels(data.models);
@@ -219,6 +226,32 @@ export default function Home() {
       setAuthMessage("");
     }
     setAuthBusy(false);
+  }
+
+  function saveCustomInstructions() {
+    const content = customInstructions.trim();
+    if (content.length > 2000) {
+      setInstructionsStatus("Custom instructions must be 2,000 characters or fewer.");
+      return;
+    }
+    try {
+      if (content) localStorage.setItem("katfish-custom-instructions", content);
+      else localStorage.removeItem("katfish-custom-instructions");
+      setCustomInstructions(content);
+      setInstructionsStatus(content ? "Saved on this device." : "Custom instructions cleared.");
+    } catch {
+      setInstructionsStatus("Could not save instructions in this browser.");
+    }
+  }
+
+  function clearCustomInstructions() {
+    try {
+      localStorage.removeItem("katfish-custom-instructions");
+      setCustomInstructions("");
+      setInstructionsStatus("Custom instructions cleared.");
+    } catch {
+      setInstructionsStatus("Could not clear instructions in this browser.");
+    }
   }
 
   async function saveMemory() {
@@ -434,7 +467,7 @@ export default function Home() {
       const response = await fetch("/api/chat", {
         method: "POST",
         headers,
-        body: JSON.stringify({ model, messages: nextMessages, webSearch, attachments: imagePayload }),
+        body: JSON.stringify({ model, messages: nextMessages, webSearch, attachments: imagePayload, customInstructions }),
         signal: controller.signal,
       });
       if (!response.ok) {
@@ -483,7 +516,7 @@ export default function Home() {
       setIsStreaming(false);
       abortRef.current = null;
     }
-  }, [activeId, attachments, chats, input, isStreaming, model, supabaseClient, webSearch]);
+  }, [activeId, attachments, chats, customInstructions, input, isStreaming, model, supabaseClient, webSearch]);
 
   function toggleVoiceInput() {
     if (recognitionRef.current) {
@@ -710,6 +743,22 @@ export default function Home() {
           <button className="signout-inline" onClick={signOut} disabled={authBusy}>Sign out of {authUser.email}</button>
         </section>
       </div>}
+      {instructionsOpen && <div className="modal-backdrop" onClick={() => setInstructionsOpen(false)}>
+        <section className="feature-modal instructions-modal" role="dialog" aria-modal="true" aria-labelledby="instructions-modal-title" onClick={(event) => event.stopPropagation()}>
+          <button className="icon-button modal-close" aria-label="Close" onClick={() => setInstructionsOpen(false)}><Icon name="close" /></button>
+          <span className="modal-eyebrow">PERSONALIZE KATFISH</span>
+          <h2 id="instructions-modal-title">Custom instructions</h2>
+          <p className="modal-copy">Set response preferences that apply to your chats, such as tone, format, or how much detail you like.</p>
+          <label className="memory-label" htmlFor="custom-instructions">Your instructions <span>{customInstructions.length}/2,000</span></label>
+          <textarea id="custom-instructions" className="memory-textarea instructions-textarea" maxLength={2000} value={customInstructions} onChange={(event) => { setCustomInstructions(event.target.value); setInstructionsStatus(""); }} placeholder="For example: Keep answers concise, explain technical terms, and use examples when helpful." />
+          {instructionsStatus && <p className="modal-status" role="status">{instructionsStatus}</p>}
+          <div className="memory-actions">
+            <button className="modal-secondary" type="button" onClick={clearCustomInstructions} disabled={!customInstructions}>Clear</button>
+            <button className="modal-primary" type="button" onClick={saveCustomInstructions}>Save instructions</button>
+          </div>
+          <p className="modal-privacy">Saved only in this browser and included with chat requests. Don’t put secrets here.</p>
+        </section>
+      </div>}
       {sidebarOpen && <button className="mobile-scrim" aria-label="Close menu" onClick={() => setSidebarOpen(false)} />}
       <aside className={`sidebar ${sidebarOpen ? "sidebar-open" : ""}`}>
         <div className="brand-row">
@@ -748,6 +797,7 @@ export default function Home() {
           <button className="icon-button mobile-menu" aria-label="Open menu" onClick={() => setSidebarOpen(true)}><Icon name="menu" /></button>
           <div className="top-context"><span className="context-dot" /> Your all-in-one assistant</div>
           <div className="top-actions">
+            <button className="instructions-button" type="button" onClick={() => { setInstructionsStatus(""); setInstructionsOpen(true); }} aria-label="Open custom instructions" title="Custom instructions"><Icon name="settings" size={15}/><span>Instructions</span></button>
             <div className="model-wrap">
               <button className="model-button" onClick={() => setModelsOpen((open) => !open)} aria-expanded={modelsOpen}>
                 <span className="model-spark"><Icon name="spark" size={14} /></span><span className="model-name">{displayModel}</span><Icon name="down" size={14} />
