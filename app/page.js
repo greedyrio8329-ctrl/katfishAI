@@ -471,6 +471,17 @@ export default function Home() {
     textareaRef.current?.focus();
   }, [isStreaming]);
 
+  useEffect(() => {
+    const onShortcut = (event) => {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.key.toLowerCase() !== "k") return;
+      if (event.target instanceof Element && event.target.closest("input, textarea, [contenteditable='true']")) return;
+      event.preventDefault();
+      startNewChat();
+    };
+    window.addEventListener("keydown", onShortcut);
+    return () => window.removeEventListener("keydown", onShortcut);
+  }, [startNewChat]);
+
   const sendMessage = useCallback(async (text = input) => {
     const selectedAttachments = [...attachments];
     const typedPrompt = text.trim();
@@ -937,8 +948,8 @@ export default function Home() {
           <span className="brand-name">katfish<span>ai</span></span>
           <button className="icon-button mobile-close" aria-label="Close menu" onClick={() => setSidebarOpen(false)}><Icon name="close" /></button>
         </div>
-        <button className="new-chat-button" onClick={startNewChat}>
-          <Icon name="plus" size={17} /><span>New chat</span><kbd>⌘ K</kbd>
+        <button className="new-chat-button" onClick={startNewChat} aria-keyshortcuts="Control+K Meta+K">
+          <Icon name="plus" size={17} /><span>New chat</span><kbd>⌘/Ctrl K</kbd>
         </button>
         <div className="sidebar-label project-heading">PROJECTS <button type="button" className="new-project-button" onClick={createProject} aria-label="Create project" title="Create project"><Icon name="plus" size={14}/></button></div>
         <div className="project-list">
