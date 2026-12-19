@@ -37,15 +37,15 @@ button { color: inherit; }
 .project-delete:hover { color: #a7543b; background: #f8eeea; }
 .chat-list { flex: 1; overflow: auto; }
 .empty-history { color: #a6aaa2; padding: 8px 10px; font-size: 11px; line-height: 1.6; }
-.history-item { width: 100%; min-width: 0; height: 39px; display: flex; gap: 9px; align-items: center; padding: 0 10px; border: 0; border-radius: 8px; background: transparent; color: #858980; cursor: pointer; text-align: left; font-size: 12px; }
-.history-item:hover, .history-active { background: #edeee8; color: #3e493a; }
+.history-row { position: relative; display: flex; align-items: center; }
+.history-item { width: 100%; min-width: 0; height: 39px; display: flex; gap: 9px; align-items: center; padding: 0 48px 0 10px; border: 0; border-radius: 8px; background: transparent; color: #858980; cursor: pointer; text-align: left; font-size: 12px; }
+.history-item:hover, .history-item.history-active { background: #edeee8; color: #3e493a; }
 .history-title { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.history-actions { display: flex; align-items: center; }
-.history-dot { width: 5px; height: 5px; border-radius: 50%; background: #bfd99e; }
-.delete-chat { display: none; color: #9a9f95; padding: 4px; }
-.history-item:hover .history-dot, .history-active .history-dot { display: none; }
-.history-item:hover .delete-chat { display: flex; }
-.delete-chat:hover { color: #c15f4f; }
+.history-actions { position: absolute; right: 7px; display: flex; align-items: center; gap: 1px; opacity: 0; transition: opacity .12s ease; }
+.history-row:hover .history-actions, .history-row:focus-within .history-actions { opacity: 1; }
+.history-action { display: grid; place-items: center; width: 25px; height: 27px; padding: 0; border: 0; border-radius: 6px; color: #92988d; background: transparent; cursor: pointer; }
+.history-action:hover { color: #526747; background: #e2e9d9; }
+.history-delete-action:hover { color: #c15f4f; background: #f6e8e3; }
 .sidebar-bottom { margin-top: auto; }
 .chat-sync-status { margin: 0 2px 8px; color: #80877a; font-size: 9px; line-height: 1.45; overflow-wrap: anywhere; }
 .connection-pill { height: 35px; background: #eff1e9; border-radius: 8px; display: flex; align-items: center; gap: 8px; padding: 0 10px; color: #777e6f; font-size: 10px; }
@@ -236,6 +236,7 @@ button { color: inherit; }
   .mobile-menu { display: grid; margin-left: -8px; }
   .mobile-close { display: grid; margin-left: auto; }
   .project-delete { display: grid; }
+  .history-actions { opacity: 1; }
   .brand-row { margin-bottom: 25px; }
   .topbar { height: 59px; padding: 0 14px; }
   .top-context { font-size: 10px; gap: 6px; }

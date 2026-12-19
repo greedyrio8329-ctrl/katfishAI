@@ -24,6 +24,7 @@ function Icon({ name, size = 18 }) {
     menu: <><path d="M4 6h16M4 12h16M4 18h16"/></>,
     close: <><path d="m18 6-12 12M6 6l12 12"/></>,
     trash: <><path d="M4 7h16M10 11v6M14 11v6M5 7l1 14h12l1-14M9 7V4h6v3"/></>,
+    edit: <><path d="m15 5 4 4M4 20l4-.8L19 8a2.8 2.8 0 0 0-4-4L4 15l0 5Z"/></>,
     arrow: <><path d="M7 17 17 7M7 7h10v10"/></>,
     globe: <><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18"/></>,
     image: <><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9" r="1.5"/><path d="m21 15-5-5L5 20"/></>,
@@ -805,6 +806,15 @@ export default function Home() {
     setChatSyncStatus(authUser ? "Chat moved to project." : "Chat moved to project on this device.");
   }
 
+  function renameChat(id) {
+    const chat = chats.find((item) => item.id === id);
+    if (!chat) return;
+    const title = window.prompt("Rename chat (up to 120 characters):", chat.title || "New chat")?.trim().slice(0, 120);
+    if (!title || title === chat.title) return;
+    setChats((current) => current.map((item) => item.id === id ? { ...item, title } : item));
+    setChatSyncStatus(authUser ? "Chat renamed and syncing to your account." : "Chat renamed on this device.");
+  }
+
   async function deleteChat(event, id) {
     event.stopPropagation();
     const deleted = chats.find((chat) => chat.id === id);
@@ -913,10 +923,15 @@ export default function Home() {
         </label>
         <div className="chat-list">
           {visibleChats.length === 0 ? <p className="empty-history">{normalizedChatQuery ? "No chats match your search." : projectFilter ? "No chats in this project yet." : "Your conversations will show up here."}</p> : visibleChats.map((chat) => (
-            <button key={chat.id} className={`history-item ${activeId === chat.id ? "history-active" : ""}`} onClick={() => selectChat(chat.id)}>
-              <Icon name="chat" size={16} /><span className="history-title">{chat.title}</span>
-              <span className="history-actions"><span className="history-dot" /><span className="delete-chat" role="button" aria-label={`Delete ${chat.title}`} onClick={(event) => deleteChat(event, chat.id)}><Icon name="trash" size={14} /></span></span>
-            </button>
+            <div key={chat.id} className="history-row">
+              <button className={`history-item ${activeId === chat.id ? "history-active" : ""}`} onClick={() => selectChat(chat.id)}>
+                <Icon name="chat" size={16} /><span className="history-title">{chat.title}</span>
+              </button>
+              <div className="history-actions">
+                <button type="button" className="history-action" aria-label={`Rename ${chat.title}`} title="Rename chat" onClick={() => renameChat(chat.id)}><Icon name="edit" size={13} /></button>
+                <button type="button" className="history-action history-delete-action" aria-label={`Delete ${chat.title}`} title="Delete chat" onClick={(event) => deleteChat(event, chat.id)}><Icon name="trash" size={13} /></button>
+              </div>
+            </div>
           ))}
         </div>
         <div className="sidebar-bottom">
