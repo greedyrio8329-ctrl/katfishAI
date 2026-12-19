@@ -25,6 +25,8 @@ function Icon({ name, size = 18 }) {
     globe: <><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18"/></>,
     image: <><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9" r="1.5"/><path d="m21 15-5-5L5 20"/></>,
     paperclip: <path d="m21.4 11.1-8.5 8.5a5.5 5.5 0 0 1-7.8-7.8l9.2-9.2a3.7 3.7 0 0 1 5.2 5.2l-9.2 9.2a1.8 1.8 0 0 1-2.6-2.6l8.5-8.5"/>,
+    mic: <><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M9 21h6"/></>,
+    volume: <><path d="M11 5 6 9H3v6h3l5 4V5Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/></>,
   };
   return <svg {...common}>{paths[name]}</svg>;
 }
@@ -56,6 +58,9 @@ export default function Home() {
   const [modelQuery, setModelQuery] = useState("");
   const [isStreaming, setIsStreaming] = useState(false);
   const [webSearch, setWebSearch] = useState(false);
+  const [isListening, setIsListening] = useState(false);
+  const [voiceStatus, setVoiceStatus] = useState("");
+  const [speakingMessageId, setSpeakingMessageId] = useState(null);
   const [attachments, setAttachments] = useState([]);
   const [error, setError] = useState("");
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -81,12 +86,16 @@ export default function Home() {
   const textareaRef = useRef(null);
   const imageInputRef = useRef(null);
   const attachmentUrlsRef = useRef(new Set());
+  const recognitionRef = useRef(null);
+  const speechUtteranceRef = useRef(null);
   const abortRef = useRef(null);
   const sessionRef = useRef(null);
 
   useEffect(() => () => {
     attachmentUrlsRef.current.forEach((url) => URL.revokeObjectURL(url));
     attachmentUrlsRef.current.clear();
+    recognitionRef.current?.abort();
+    window.speechSynthesis?.cancel();
   }, []);
 
   useEffect(() => {
@@ -372,6 +381,11 @@ export default function Home() {
     }
 
     setError("");
+    if (window.speechSynthesis?.speaking) {
+      window.speechSynthesis.cancel();
+      speechUtteranceRef.current = null;
+      setSpeakingMessageId(null);
+    }
     setInput("");
     selectedAttachments.forEach((attachment) => {
       URL.revokeObjectURL(attachment.previewUrl);
@@ -468,6 +482,90 @@ export default function Home() {
       abortRef.current = null;
     }
   }, [activeId, attachments, chats, input, isStreaming, model, supabaseClient, webSearch]);
+
+  function toggleVoiceInput() {
+    if (recognitionRef.current) {
+      recognitionRef.current.stop();
+      setVoiceStatus("Voice input stopped.");
+      return;
+    }
+    const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!Recognition) {
+      setVoiceStatus("Voice input isn’t supported in this browser. You can still type your message.");
+      return;
+    }
+    const recognition = new Recognition();
+    recognition.lang = navigator.language || "en-US";
+    recognition.continuous = false;
+    recognition.interimResults = false;
+    recognition.onstart = () => {
+      setIsListening(true);
+      setVoiceStatus("Listening… Speak now. Your browser handles voice recognition.");
+    };
+    recognition.onresult = (event) => {
+      const transcript = event.results?.[0]?.[0]?.transcript?.trim();
+      if (transcript) {
+        setInput((current) => `${current.trim()}${current.trim() ? " " : ""}${transcript}`);
+        setVoiceStatus("Transcription added. Review it before sending.");
+      }
+    };
+    recognition.onerror = (event) => {
+      if (event.error === "not-allowed" || event.error === "service-not-allowed") {
+        setVoiceStatus("Microphone access was denied. Allow it in your browser settings to use voice input.");
+      } else if (event.error === "no-speech") {
+        setVoiceStatus("No speech detected. Tap the microphone and try again.");
+      } else if (event.error !== "aborted") {
+        setVoiceStatus("Voice input couldn’t start. You can type your message instead.");
+      }
+    };
+    recognition.onend = () => {
+      recognitionRef.current = null;
+      setIsListening(false);
+    };
+    recognitionRef.current = recognition;
+    try {
+      recognition.start();
+      setIsListening(true);
+      setVoiceStatus("Starting microphone…");
+    } catch {
+      recognitionRef.current = null;
+      setIsListening(false);
+      setVoiceStatus("Voice input couldn’t start. Check microphone permissions and try again.");
+    }
+  }
+
+  function toggleReadAloud(messageId, text) {
+    if (!window.speechSynthesis || typeof window.SpeechSynthesisUtterance !== "function") {
+      setVoiceStatus("Spoken replies aren’t supported in this browser.");
+      return;
+    }
+    if (speakingMessageId === messageId) {
+      window.speechSynthesis.cancel();
+      speechUtteranceRef.current = null;
+      setSpeakingMessageId(null);
+      return;
+    }
+    window.speechSynthesis.cancel();
+    const utterance = new window.SpeechSynthesisUtterance(text);
+    utterance.lang = navigator.language || "en-US";
+    utterance.onend = () => {
+      if (speechUtteranceRef.current === utterance) {
+        speechUtteranceRef.current = null;
+        setSpeakingMessageId(null);
+      }
+    };
+    utterance.onerror = () => {
+      if (speechUtteranceRef.current === utterance) {
+        speechUtteranceRef.current = null;
+        setSpeakingMessageId(null);
+        setVoiceStatus("Spoken reply stopped by the browser.");
+      }
+    };
+    speechUtteranceRef.current = utterance;
+    setSpeakingMessageId(messageId);
+    setVoiceStatus("");
+    window.speechSynthesis.speak(utterance);
+  }
 
   function onSubmit(event) {
     event.preventDefault();
@@ -667,7 +765,7 @@ export default function Home() {
               <div className="conversation-heading"><div><span className="conversation-label">YOUR CONVERSATION</span><h2>{activeChat?.title || "New chat"}</h2></div><span className="model-caption"><span className="connection-dot" /> {displayModel}</span></div>
               {messages.map((message, index) => <article className={`message-row ${message.role === "user" ? "user-row" : "assistant-row"}`} key={`${activeId}-${index}`}>
                 {message.role === "assistant" && <div className="message-avatar"><Icon name="spark" size={17} /></div>}
-                <div className="message-content"><span className="message-author">{message.role === "user" ? "You" : "Katfish"}{message.webSearch && <span className="searched-badge">· Web search</span>}</span><div className="message-text">{message.content || (isStreaming && index === messages.length - 1 ? <span className="typing-dots"><i/><i/><i/></span> : "")}</div>{message.role === "assistant" && message.sources?.length > 0 && <div className="source-list"><span className="source-list-label">SOURCES</span>{message.sources.map((source, sourceIndex) => <a className="source-card" key={`${source.url}-${sourceIndex}`} href={source.url} target="_blank" rel="noreferrer"><span className="source-number">{sourceIndex + 1}</span><span className="source-info"><strong>{source.title}</strong><small>{source.url.replace(/^https?:\/\//, "").split("/")[0]}</small></span><Icon name="arrow" size={13} /></a>)}</div>}</div>
+                <div className="message-content"><span className="message-author">{message.role === "user" ? "You" : "Katfish"}{message.webSearch && <span className="searched-badge">· Web search</span>}</span><div className="message-text">{message.content || (isStreaming && index === messages.length - 1 ? <span className="typing-dots"><i/><i/><i/></span> : "")}</div>{message.role === "assistant" && message.content && <button type="button" className={`speak-button ${speakingMessageId === `${activeId}-${index}` ? "speak-button-active" : ""}`} onClick={() => toggleReadAloud(`${activeId}-${index}`, message.content)} aria-label={speakingMessageId === `${activeId}-${index}` ? "Stop spoken reply" : "Read reply aloud"}><Icon name="volume" size={14}/><span>{speakingMessageId === `${activeId}-${index}` ? "Stop" : "Read aloud"}</span></button>}{message.role === "assistant" && message.sources?.length > 0 && <div className="source-list"><span className="source-list-label">SOURCES</span>{message.sources.map((source, sourceIndex) => <a className="source-card" key={`${source.url}-${sourceIndex}`} href={source.url} target="_blank" rel="noreferrer"><span className="source-number">{sourceIndex + 1}</span><span className="source-info"><strong>{source.title}</strong><small>{source.url.replace(/^https?:\/\//, "").split("/")[0]}</small></span><Icon name="arrow" size={13} /></a>)}</div>}</div>
                 {message.role === "user" && <div className="user-message-avatar">Y</div>}
               </article>)}
               <div ref={endRef} />
@@ -681,10 +779,11 @@ export default function Home() {
             <input ref={imageInputRef} className="hidden-file-input" type="file" accept="image/jpeg,image/png,image/webp,image/gif" multiple onChange={onImageFilesSelected} aria-label="Choose images to attach" />
             {attachments.length > 0 && <div className="image-attachment-strip">{attachments.map((attachment) => <div className="image-attachment-chip" key={attachment.id}><img src={attachment.previewUrl} alt=""/><span title={attachment.file.name}>{attachment.file.name}</span><button type="button" onClick={() => removeImageAttachment(attachment.id)} aria-label={`Remove ${attachment.file.name}`}><Icon name="close" size={13}/></button></div>)}</div>}
             <textarea ref={textareaRef} value={input} onChange={(event) => setInput(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); onSubmit(event); } }} placeholder="Ask anything, or just start typing…" rows={1} aria-label="Message Katfish" />
-            <div className="composer-footer"><div className="composer-tools"><button type="button" className="image-upload-toggle" onClick={() => imageInputRef.current?.click()} disabled={!canAttachImages || isStreaming} title={canAttachImages ? "Attach up to three images" : "Choose an OpenRouter model marked Vision first"} aria-label="Attach images"><Icon name="paperclip" size={15}/></button><button type="button" className={`search-toggle ${webSearch ? "search-toggle-active" : ""}`} onClick={() => setWebSearch((enabled) => !enabled)} aria-pressed={webSearch} title={webSearch ? "Turn web search off" : "Search the web for this question"}><Icon name="globe" size={14} /><span>Search</span></button><span className="composer-hint"><span className="hint-spark">✦</span> Curious minds welcome <span className="shortcut-hint">↵ to send · shift + ↵ for a new line</span></span></div>
+            <div className="composer-footer"><div className="composer-tools"><button type="button" className={`voice-toggle ${isListening ? "voice-toggle-active" : ""}`} onClick={toggleVoiceInput} disabled={isStreaming} aria-pressed={isListening} aria-label={isListening ? "Stop voice input" : "Start voice input"} title="Voice input uses your browser’s speech recognition; audio may be processed by your browser provider."><Icon name="mic" size={15}/></button><button type="button" className="image-upload-toggle" onClick={() => imageInputRef.current?.click()} disabled={!canAttachImages || isStreaming} title={canAttachImages ? "Attach up to three images" : "Choose an OpenRouter model marked Vision first"} aria-label="Attach images"><Icon name="paperclip" size={15}/></button><button type="button" className={`search-toggle ${webSearch ? "search-toggle-active" : ""}`} onClick={() => setWebSearch((enabled) => !enabled)} aria-pressed={webSearch} title={webSearch ? "Turn web search off" : "Search the web for this question"}><Icon name="globe" size={14} /><span>Search</span></button><span className="composer-hint"><span className="hint-spark">✦</span> Curious minds welcome <span className="shortcut-hint">↵ to send · shift + ↵ for a new line</span></span></div>
               {isStreaming ? <button type="button" className="send-button stop-button" onClick={() => abortRef.current?.abort()} aria-label="Stop generating"><span className="stop-square" /></button> : <button type="submit" className="send-button" disabled={!input.trim() && !attachments.length} aria-label="Send message"><Icon name="send" size={17} /></button>}
             </div>
           </form>
+          {voiceStatus && <p className={`voice-status ${isListening ? "voice-status-listening" : ""}`} role="status" aria-live="polite">{voiceStatus}</p>}
           <p className="disclaimer">Katfish can make mistakes. Check important information. <span>·</span> Free-model limits and availability can vary.</p>
         </div>
       </section>

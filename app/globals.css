@@ -135,6 +135,8 @@ button { color: inherit; }
 .source-info small { color: #a0a59a; font-size: 8px; }
 .source-card > svg { flex: 0 0 auto; color: #9ba58e; }
 .searched-badge { margin-left: 5px; color: #8b9c79; font-size: 9px; font-weight: 500; }
+.speak-button { display: inline-flex; align-items: center; gap: 5px; margin-top: 8px; padding: 5px 8px; border: 1px solid #e8ece2; border-radius: 7px; color: #79856d; background: #fff; cursor: pointer; font-size: 9px; }
+.speak-button:hover, .speak-button-active { border-color: #c9d9b8; color: #587347; background: #f3f7ed; }
 .user-row { justify-content: flex-end; }
 .user-row .message-content { flex: 0 1 auto; max-width: 80%; order: 0; padding: 12px 15px; border-radius: 13px 4px 13px 13px; background: #eef3e8; }
 .user-row .message-author { color: #708060; }
@@ -159,9 +161,13 @@ button { color: inherit; }
 .composer-footer { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .composer-tools { display: flex; min-width: 0; align-items: center; gap: 12px; }
 .search-toggle { display: flex; align-items: center; gap: 5px; flex: 0 0 auto; min-height: 27px; padding: 0 8px; border: 1px solid #e8ebe4; border-radius: 8px; color: #858b7e; background: #fff; cursor: pointer; font: inherit; font-size: 9px; transition: color .15s, background .15s, border-color .15s; }
-.image-upload-toggle { display: grid; place-items: center; flex: 0 0 27px; width: 27px; height: 27px; padding: 0; border: 1px solid #e8ebe4; border-radius: 8px; color: #858b7e; background: #fff; cursor: pointer; }
-.image-upload-toggle:hover:not(:disabled) { border-color: #c9d9b8; color: #61784e; background: #f7faf3; }
-.image-upload-toggle:disabled { cursor: not-allowed; color: #c0c4bb; background: #f7f8f5; }
+.image-upload-toggle, .voice-toggle { display: grid; place-items: center; flex: 0 0 27px; width: 27px; height: 27px; padding: 0; border: 1px solid #e8ebe4; border-radius: 8px; color: #858b7e; background: #fff; cursor: pointer; }
+.image-upload-toggle:hover:not(:disabled), .voice-toggle:hover:not(:disabled) { border-color: #c9d9b8; color: #61784e; background: #f7faf3; }
+.image-upload-toggle:disabled, .voice-toggle:disabled { cursor: not-allowed; color: #c0c4bb; background: #f7f8f5; }
+.voice-toggle-active { border-color: #dfb8ab; color: #a7543b; background: #fff5f1; animation: mic-pulse 1.4s ease-in-out infinite; }
+.voice-status { margin: 7px 4px 0; color: #858b7e; text-align: center; font-size: 9px; line-height: 1.5; }
+.voice-status-listening { color: #a7543b; }
+@keyframes mic-pulse { 50% { box-shadow: 0 0 0 3px #efd9d1; } }
 .search-toggle:hover { border-color: #c9d9b8; color: #61784e; }
 .search-toggle-active { border-color: #c9d9b8; color: #587347; background: #f0f5e9; }
 .search-toggle:focus-visible { outline: 2px solid #aabe94; outline-offset: 2px; }
