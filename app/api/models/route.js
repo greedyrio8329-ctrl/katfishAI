@@ -11,7 +11,7 @@ export async function GET() {
   ]);
   return NextResponse.json({
     models: [
-      { id: "openrouter/free", provider: "openrouter", name: "Free Model Router · auto-pick" },
+      { id: "openrouter/free", provider: "openrouter", name: "Free Model Router · auto-pick", supportsImages: freeModels.some((model) => model.supportsImages) },
       ...freeModels,
       ...groqModels,
     ],

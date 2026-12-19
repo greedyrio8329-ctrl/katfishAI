@@ -23,6 +23,8 @@ function Icon({ name, size = 18 }) {
     trash: <><path d="M4 7h16M10 11v6M14 11v6M5 7l1 14h12l1-14M9 7V4h6v3"/></>,
     arrow: <><path d="M7 17 17 7M7 7h10v10"/></>,
     globe: <><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18"/></>,
+    image: <><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9" r="1.5"/><path d="m21 15-5-5L5 20"/></>,
+    paperclip: <path d="m21.4 11.1-8.5 8.5a5.5 5.5 0 0 1-7.8-7.8l9.2-9.2a3.7 3.7 0 0 1 5.2 5.2l-9.2 9.2a1.8 1.8 0 0 1-2.6-2.6l8.5-8.5"/>,
   };
   return <svg {...common}>{paths[name]}</svg>;
 }
@@ -31,6 +33,19 @@ function shortTitle(text) {
   const clean = text.replace(/\s+/g, " ").trim();
   return clean.length > 32 ? `${clean.slice(0, 32)}…` : clean || "New chat";
 }
+
+function readImageAsDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => typeof reader.result === "string" ? resolve(reader.result) : reject(new Error("Could not read that image."));
+    reader.onerror = () => reject(new Error("Could not read that image."));
+    reader.readAsDataURL(file);
+  });
+}
+
+const MAX_IMAGE_COUNT = 3;
+const MAX_IMAGE_BYTES = 2_000_000;
+const ACCEPTED_IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
 
 export default function Home() {
   const [chats, setChats] = useState([]);
@@ -41,6 +56,7 @@ export default function Home() {
   const [modelQuery, setModelQuery] = useState("");
   const [isStreaming, setIsStreaming] = useState(false);
   const [webSearch, setWebSearch] = useState(false);
+  const [attachments, setAttachments] = useState([]);
   const [error, setError] = useState("");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [modelsOpen, setModelsOpen] = useState(false);
@@ -63,8 +79,15 @@ export default function Home() {
   const [memoryStatus, setMemoryStatus] = useState("");
   const endRef = useRef(null);
   const textareaRef = useRef(null);
+  const imageInputRef = useRef(null);
+  const attachmentUrlsRef = useRef(new Set());
   const abortRef = useRef(null);
   const sessionRef = useRef(null);
+
+  useEffect(() => () => {
+    attachmentUrlsRef.current.forEach((url) => URL.revokeObjectURL(url));
+    attachmentUrlsRef.current.clear();
+  }, []);
 
   useEffect(() => {
     let saved = [];
@@ -327,13 +350,36 @@ export default function Home() {
   }, [isStreaming]);
 
   const sendMessage = useCallback(async (text = input) => {
-    const prompt = text.trim();
-    if (!prompt || isStreaming) return;
+    const selectedAttachments = [...attachments];
+    const typedPrompt = text.trim();
+    const prompt = typedPrompt || (selectedAttachments.length ? "Please describe the attached image(s)." : "");
+    if ((!prompt && !selectedAttachments.length) || isStreaming) return;
+    if (webSearch && !typedPrompt) {
+      setError("Type a question to search the web along with your image.");
+      return;
+    }
+
+    let imagePayload = [];
+    try {
+      imagePayload = await Promise.all(selectedAttachments.map(async (attachment) => ({
+        name: attachment.file.name,
+        type: attachment.file.type,
+        dataUrl: await readImageAsDataUrl(attachment.file),
+      })));
+    } catch (readError) {
+      setError(readError?.message || "Could not read an attached image.");
+      return;
+    }
 
     setError("");
     setInput("");
+    selectedAttachments.forEach((attachment) => {
+      URL.revokeObjectURL(attachment.previewUrl);
+      attachmentUrlsRef.current.delete(attachment.previewUrl);
+    });
+    setAttachments([]);
     const chatId = activeId || `${Date.now()}`;
-    const userMessage = { role: "user", content: prompt, ...(webSearch ? { webSearch: true } : {}) };
+    const userMessage = { role: "user", content: prompt, ...(selectedAttachments.length ? { attachments: selectedAttachments.map(({ file }) => ({ name: file.name, type: file.type })) } : {}), ...(webSearch ? { webSearch: true } : {}) };
     const assistantMessage = { role: "assistant", content: "", ...(webSearch ? { sources: [] } : {}) };
     const previous = chats.find((chat) => chat.id === chatId);
     const nextMessages = [...(previous?.messages || []), userMessage];
@@ -372,7 +418,7 @@ export default function Home() {
       const response = await fetch("/api/chat", {
         method: "POST",
         headers,
-        body: JSON.stringify({ model, messages: nextMessages, webSearch }),
+        body: JSON.stringify({ model, messages: nextMessages, webSearch, attachments: imagePayload }),
         signal: controller.signal,
       });
       if (!response.ok) {
@@ -421,11 +467,46 @@ export default function Home() {
       setIsStreaming(false);
       abortRef.current = null;
     }
-  }, [activeId, chats, input, isStreaming, model, supabaseClient, webSearch]);
+  }, [activeId, attachments, chats, input, isStreaming, model, supabaseClient, webSearch]);
 
   function onSubmit(event) {
     event.preventDefault();
     sendMessage();
+  }
+
+  function onImageFilesSelected(event) {
+    const files = Array.from(event.target.files || []);
+    event.target.value = "";
+    if (!files.length) return;
+    if (files.some((file) => !ACCEPTED_IMAGE_TYPES.has(file.type))) {
+      setError("Choose JPEG, PNG, WebP, or GIF images.");
+      return;
+    }
+    if (attachments.length + files.length > MAX_IMAGE_COUNT) {
+      setError(`Attach up to ${MAX_IMAGE_COUNT} images per message.`);
+      return;
+    }
+    const totalBytes = attachments.reduce((total, attachment) => total + attachment.file.size, 0) + files.reduce((total, file) => total + file.size, 0);
+    if (totalBytes > MAX_IMAGE_BYTES) {
+      setError("Images must total 2 MB or less per message.");
+      return;
+    }
+    const newAttachments = files.map((file) => {
+      const previewUrl = URL.createObjectURL(file);
+      attachmentUrlsRef.current.add(previewUrl);
+      return { id: `${Date.now()}-${Math.random()}`, file, previewUrl };
+    });
+    setError("");
+    setAttachments((current) => [...current, ...newAttachments]);
+  }
+
+  function removeImageAttachment(id) {
+    const removed = attachments.find((attachment) => attachment.id === id);
+    if (removed) {
+      URL.revokeObjectURL(removed.previewUrl);
+      attachmentUrlsRef.current.delete(removed.previewUrl);
+    }
+    setAttachments((current) => current.filter((attachment) => attachment.id !== id));
   }
 
   function selectChat(id) {
@@ -453,6 +534,9 @@ export default function Home() {
   }
 
   const displayModel = models.find((item) => item.id === model)?.name || "Free Model Router";
+  const canAttachImages = model === "openrouter/free"
+    ? models.some((item) => item.supportsImages)
+    : models.some((item) => item.id === model && item.provider === "openrouter" && item.supportsImages);
   const query = modelQuery.trim().toLowerCase();
   const visibleModels = models.filter((item) => `${item.name} ${item.id}`.toLowerCase().includes(query));
   const visibleOpenRouterModels = visibleModels.filter((item) => item.provider !== "groq");
@@ -549,7 +633,7 @@ export default function Home() {
                 <div className="model-menu">
                   <input className="model-search" type="search" value={modelQuery} onChange={(event) => setModelQuery(event.target.value)} placeholder="Search model names…" aria-label="Search models" />
                   <p className="model-menu-label">OPENROUTER FREE MODELS · {freeModelCount}</p>
-                  {visibleOpenRouterModels.map((item) => <button key={item.id} className={`model-option ${model === item.id ? "model-selected" : ""}`} onClick={() => { setModel(item.id); setModelsOpen(false); setModelQuery(""); }}><span>{item.name}</span><small>{item.id === "openrouter/free" ? "Automatically picks from free models only" : item.id}</small></button>)}
+                  {visibleOpenRouterModels.map((item) => <button key={item.id} className={`model-option ${model === item.id ? "model-selected" : ""}`} onClick={() => { setModel(item.id); setModelsOpen(false); setModelQuery(""); }}><span>{item.name}</span><small>{item.id === "openrouter/free" ? "Automatically picks from free models only" : item.id}{item.supportsImages ? " · Vision" : ""}</small></button>)}
                   {!models.some((item) => item.provider !== "groq") && <p className="models-hint">OpenRouter's free model catalog is unavailable right now. The free router can still be selected.</p>}
                   {!!visibleGroqModels.length && <>
                     <p className="model-menu-label groq-label">GROQ FREE-TIER MODELS · {visibleGroqModels.length}</p>
@@ -594,9 +678,11 @@ export default function Home() {
         <div className="composer-area">
           {error && <div className="error-banner"><span>{error}</span><button onClick={() => setError("")}>Dismiss</button></div>}
           <form className="composer" onSubmit={onSubmit}>
+            <input ref={imageInputRef} className="hidden-file-input" type="file" accept="image/jpeg,image/png,image/webp,image/gif" multiple onChange={onImageFilesSelected} aria-label="Choose images to attach" />
+            {attachments.length > 0 && <div className="image-attachment-strip">{attachments.map((attachment) => <div className="image-attachment-chip" key={attachment.id}><img src={attachment.previewUrl} alt=""/><span title={attachment.file.name}>{attachment.file.name}</span><button type="button" onClick={() => removeImageAttachment(attachment.id)} aria-label={`Remove ${attachment.file.name}`}><Icon name="close" size={13}/></button></div>)}</div>}
             <textarea ref={textareaRef} value={input} onChange={(event) => setInput(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); onSubmit(event); } }} placeholder="Ask anything, or just start typing…" rows={1} aria-label="Message Katfish" />
-            <div className="composer-footer"><div className="composer-tools"><button type="button" className={`search-toggle ${webSearch ? "search-toggle-active" : ""}`} onClick={() => setWebSearch((enabled) => !enabled)} aria-pressed={webSearch} title={webSearch ? "Turn web search off" : "Search the web for this question"}><Icon name="globe" size={14} /><span>Search</span></button><span className="composer-hint"><span className="hint-spark">✦</span> Curious minds welcome <span className="shortcut-hint">↵ to send · shift + ↵ for a new line</span></span></div>
-              {isStreaming ? <button type="button" className="send-button stop-button" onClick={() => abortRef.current?.abort()} aria-label="Stop generating"><span className="stop-square" /></button> : <button type="submit" className="send-button" disabled={!input.trim()} aria-label="Send message"><Icon name="send" size={17} /></button>}
+            <div className="composer-footer"><div className="composer-tools"><button type="button" className="image-upload-toggle" onClick={() => imageInputRef.current?.click()} disabled={!canAttachImages || isStreaming} title={canAttachImages ? "Attach up to three images" : "Choose an OpenRouter model marked Vision first"} aria-label="Attach images"><Icon name="paperclip" size={15}/></button><button type="button" className={`search-toggle ${webSearch ? "search-toggle-active" : ""}`} onClick={() => setWebSearch((enabled) => !enabled)} aria-pressed={webSearch} title={webSearch ? "Turn web search off" : "Search the web for this question"}><Icon name="globe" size={14} /><span>Search</span></button><span className="composer-hint"><span className="hint-spark">✦</span> Curious minds welcome <span className="shortcut-hint">↵ to send · shift + ↵ for a new line</span></span></div>
+              {isStreaming ? <button type="button" className="send-button stop-button" onClick={() => abortRef.current?.abort()} aria-label="Stop generating"><span className="stop-square" /></button> : <button type="submit" className="send-button" disabled={!input.trim() && !attachments.length} aria-label="Send message"><Icon name="send" size={17} /></button>}
             </div>
           </form>
           <p className="disclaimer">Katfish can make mistakes. Check important information. <span>·</span> Free-model limits and availability can vary.</p>
