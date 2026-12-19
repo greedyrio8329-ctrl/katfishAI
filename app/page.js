@@ -18,6 +18,7 @@ function Icon({ name, size = 18 }) {
     spark: <><path d="m12 3 1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2L12 3Z"/><path d="m19 14 1.1 2.1L22 17l-1.9.9L19 20l-.9-2.1L16 17l2.1-.9L19 14Z"/></>,
     plus: <><path d="M12 5v14M5 12h14"/></>,
     chat: <><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H5l1.7-3.3A7.5 7.5 0 1 1 20 11.5Z"/></>,
+    search: <><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 4.5 4.5"/></>,
     send: <><path d="m21 3-7.2 18-3.6-7.2L3 10.2 21 3Z"/><path d="M10.2 13.8 15 9"/></>,
     down: <path d="m7 10 5 5 5-5"/>,
     menu: <><path d="M4 6h16M4 12h16M4 18h16"/></>,
@@ -56,6 +57,7 @@ export default function Home() {
   const [chats, setChats] = useState([]);
   const [projects, setProjects] = useState([]);
   const [projectFilter, setProjectFilter] = useState(null);
+  const [chatQuery, setChatQuery] = useState("");
   const [activeId, setActiveId] = useState(null);
   const [input, setInput] = useState("");
   const [model, setModel] = useState("openrouter/free");
@@ -437,7 +439,20 @@ export default function Home() {
     return () => { active = false; clearTimeout(timer); };
   }, [chats, authUser?.id, supabaseClient, cloudChatsReady, cloudLoadFailed, cloudChatsOwnerId, chatsLoaded, saveCloudChat]);
 
-  const visibleChats = projectFilter ? chats.filter((chat) => chat.projectId === projectFilter) : chats;
+  const projectChats = projectFilter ? chats.filter((chat) => chat.projectId === projectFilter) : chats;
+  const normalizedChatQuery = chatQuery.trim().toLocaleLowerCase();
+  const visibleChats = normalizedChatQuery
+    ? projectChats.filter((chat) => {
+        const searchableText = [
+          chat.title,
+          ...(chat.messages || []).flatMap((message) => [
+            typeof message.content === "string" ? message.content : "",
+            ...(message.attachments || []).map((attachment) => attachment.name || ""),
+          ]),
+        ].join(" ").toLocaleLowerCase();
+        return searchableText.includes(normalizedChatQuery);
+      })
+    : projectChats;
   const activeChat = chats.find((chat) => chat.id === activeId);
   const messages = activeChat?.messages || [];
 
@@ -892,8 +907,12 @@ export default function Home() {
           {projects.map((project) => <div className="project-nav-row" key={project.id}><button className={`project-nav ${projectFilter === project.id ? "project-nav-active" : ""}`} onClick={() => showProject(project.id)}><span className="project-symbol">▸</span><span className="project-nav-name">{project.name}</span><small>{chats.filter((chat) => chat.projectId === project.id).length}</small></button><button className="project-delete" aria-label={`Delete ${project.name}`} title={`Delete ${project.name}`} onClick={() => deleteProject(project.id)}><Icon name="trash" size={13}/></button></div>)}
         </div>
         <div className="sidebar-label">{projectFilter ? projects.find((project) => project.id === projectFilter)?.name : "YOUR CHATS"} <span>{visibleChats.length}</span></div>
+        <label className="chat-search-wrap">
+          <Icon name="search" size={14} />
+          <input type="search" value={chatQuery} onChange={(event) => setChatQuery(event.target.value)} placeholder="Search chats and messages" aria-label="Search chats and messages" />
+        </label>
         <div className="chat-list">
-          {visibleChats.length === 0 ? <p className="empty-history">{projectFilter ? "No chats in this project yet." : "Your conversations will show up here."}</p> : visibleChats.map((chat) => (
+          {visibleChats.length === 0 ? <p className="empty-history">{normalizedChatQuery ? "No chats match your search." : projectFilter ? "No chats in this project yet." : "Your conversations will show up here."}</p> : visibleChats.map((chat) => (
             <button key={chat.id} className={`history-item ${activeId === chat.id ? "history-active" : ""}`} onClick={() => selectChat(chat.id)}>
               <Icon name="chat" size={16} /><span className="history-title">{chat.title}</span>
               <span className="history-actions"><span className="history-dot" /><span className="delete-chat" role="button" aria-label={`Delete ${chat.title}`} onClick={(event) => deleteChat(event, chat.id)}><Icon name="trash" size={14} /></span></span>
