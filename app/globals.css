@@ -29,6 +29,7 @@ button { color: inherit; }
 .history-item:hover .delete-chat { display: flex; }
 .delete-chat:hover { color: #c15f4f; }
 .sidebar-bottom { margin-top: auto; }
+.chat-sync-status { margin: 0 2px 8px; color: #80877a; font-size: 9px; line-height: 1.45; overflow-wrap: anywhere; }
 .connection-pill { height: 35px; background: #eff1e9; border-radius: 8px; display: flex; align-items: center; gap: 8px; padding: 0 10px; color: #777e6f; font-size: 10px; }
 .connection-dot { width: 7px; height: 7px; border-radius: 50%; background: #8fb979; box-shadow: 0 0 0 3px #e9f0e1; display: inline-block; flex: 0 0 auto; }
 .user-card { display: flex; align-items: center; padding: 15px 4px 1px; gap: 9px; }

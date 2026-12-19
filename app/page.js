@@ -49,6 +49,12 @@ export default function Home() {
   const [authEmail, setAuthEmail] = useState("");
   const [authBusy, setAuthBusy] = useState(false);
   const [authMessage, setAuthMessage] = useState("");
+  const [cloudChatsReady, setCloudChatsReady] = useState(true);
+  const [cloudLoadFailed, setCloudLoadFailed] = useState(false);
+  const [cloudChatsOwnerId, setCloudChatsOwnerId] = useState(null);
+  const [chatSyncStatus, setChatSyncStatus] = useState("");
+  const [chatsLoaded, setChatsLoaded] = useState(false);
+  const localChatsRef = useRef([]);
   const [memoryOpen, setMemoryOpen] = useState(false);
   const [memoryText, setMemoryText] = useState("");
   const [memoryBusy, setMemoryBusy] = useState(false);
@@ -59,10 +65,15 @@ export default function Home() {
   const sessionRef = useRef(null);
 
   useEffect(() => {
+    let saved = [];
     try {
-      const saved = JSON.parse(localStorage.getItem("katfish-chats") || "[]");
-      if (Array.isArray(saved)) setChats(saved);
-    } catch {}
+      const stored = JSON.parse(localStorage.getItem("katfish-chats") || "[]");
+      if (Array.isArray(stored)) saved = stored;
+    } catch {
+      localStorage.removeItem("katfish-chats");
+    }
+    localChatsRef.current = saved;
+    setChatsLoaded(true);
     fetch("/api/models").then((res) => res.json()).then((data) => {
       if (Array.isArray(data.models)) setModels(data.models);
     }).catch(() => {});
@@ -136,7 +147,7 @@ export default function Home() {
     });
     setAuthMessage(signInError
       ? signInError.message
-      : "Sign-in link sent. Check your email, then return here to use cloud memory.");
+      : "Sign-in link sent. Check your email to access your cloud chats and memory.");
     setAuthBusy(false);
   }
 
@@ -184,9 +195,97 @@ export default function Home() {
     setMemoryBusy(false);
   }
 
+  const saveCloudChat = useCallback(async (chat, ownerId = authUser?.id) => {
+    if (!supabaseClient || !ownerId) return { error: new Error("Sign in to sync chats.") };
+    return supabaseClient.from("katfish_chats").upsert({
+      user_id: ownerId,
+      id: String(chat.id),
+      title: String(chat.title || "New chat").slice(0, 120),
+      messages: Array.isArray(chat.messages) ? chat.messages : [],
+    }, { onConflict: "user_id,id" });
+  }, [supabaseClient, authUser?.id]);
+
   useEffect(() => {
-    try { localStorage.setItem("katfish-chats", JSON.stringify(chats)); } catch {}
-  }, [chats]);
+    if (!chatsLoaded || !authReady) return;
+    if (!authUser) {
+      try { localStorage.setItem("katfish-chats", JSON.stringify(chats)); } catch {}
+    }
+  }, [chats, authUser, chatsLoaded]);
+
+  useEffect(() => {
+    if (!authReady || !chatsLoaded) return;
+    if (!authUser || !supabaseClient) {
+      setCloudChatsOwnerId(null);
+      setCloudChatsReady(true);
+      setChatSyncStatus("");
+      if (!authUser) setChats(localChatsRef.current);
+      return;
+    }
+
+    let cancelled = false;
+    setCloudChatsReady(false);
+    setCloudLoadFailed(false);
+    setChatSyncStatus("Loading your saved chats…");
+    const loadCloudChats = async () => {
+      const { data, error: loadError } = await supabaseClient
+        .from("katfish_chats")
+        .select("id,title,messages,updated_at")
+        .order("updated_at", { ascending: false });
+      if (cancelled) return;
+      if (loadError) {
+        setCloudChatsOwnerId(null);
+        setCloudLoadFailed(true);
+        setChatSyncStatus(`Could not load cloud chats: ${loadError.message}`);
+        setCloudChatsReady(true);
+        setChats([]);
+        return;
+      }
+
+      setCloudLoadFailed(false);
+      setCloudChatsOwnerId(authUser.id);
+      const cloudChats = (data || []).map((chat) => ({
+        id: chat.id,
+        title: chat.title || "New chat",
+        messages: Array.isArray(chat.messages) ? chat.messages : [],
+        updatedAt: chat.updated_at,
+      }));
+      setChats(cloudChats);
+      setChatSyncStatus("Your chats are synced.");
+
+      const localChats = localChatsRef.current;
+      if (localChats.length && window.confirm(`Import ${localChats.length} chat${localChats.length === 1 ? "" : "s"} saved on this device into ${authUser.email || "your account"}? They will then be available on your other signed-in devices.`)) {
+        const cloudIds = new Set(cloudChats.map((chat) => String(chat.id)));
+        const toImport = localChats.filter((chat) => !cloudIds.has(String(chat.id)));
+        const results = await Promise.all(toImport.map((chat) => saveCloudChat(chat, authUser.id)));
+        if (cancelled) return;
+        const failed = results.some((result) => result.error);
+        if (!failed) {
+          const merged = [...cloudChats, ...toImport].sort((a, b) => Number(b.updatedAt || 0) - Number(a.updatedAt || 0));
+          setChats(merged);
+          localChatsRef.current = [];
+          try { localStorage.setItem("katfish-chats", "[]"); } catch {}
+          setChatSyncStatus(toImport.length ? "Local chats imported to your account." : "Your chats are synced.");
+        } else {
+          setChatSyncStatus("Some local chats could not be imported. Your original chats remain on this device.");
+        }
+      }
+      setCloudChatsReady(true);
+    };
+    loadCloudChats();
+    return () => { cancelled = true; };
+  }, [authReady, authUser?.id, chatsLoaded, supabaseClient, saveCloudChat]);
+
+  useEffect(() => {
+    if (!authUser || !supabaseClient || !cloudChatsReady || !chatsLoaded || cloudLoadFailed || cloudChatsOwnerId !== authUser.id) return;
+    let active = true;
+    const timer = setTimeout(async () => {
+      const results = await Promise.all(chats.map((chat) => saveCloudChat(chat)));
+      if (!active) return;
+      const failed = results.find((result) => result.error);
+      setChatSyncStatus(failed ? `Chat sync failed: ${failed.error.message}` : "Your chats are synced.");
+    }, 600);
+    return () => { active = false; clearTimeout(timer); };
+  }, [chats, authUser?.id, supabaseClient, cloudChatsReady, cloudLoadFailed, cloudChatsOwnerId, chatsLoaded, saveCloudChat]);
 
   const activeChat = chats.find((chat) => chat.id === activeId);
   const messages = activeChat?.messages || [];
@@ -304,10 +403,21 @@ export default function Home() {
     setSidebarOpen(false);
   }
 
-  function deleteChat(event, id) {
+  async function deleteChat(event, id) {
     event.stopPropagation();
+    const deleted = chats.find((chat) => chat.id === id);
     setChats((current) => current.filter((chat) => chat.id !== id));
     if (activeId === id) setActiveId(null);
+    if (authUser && supabaseClient) {
+      const { error: deleteError } = await supabaseClient.from("katfish_chats").delete()
+        .eq("user_id", authUser.id).eq("id", String(id));
+      if (deleteError) {
+        if (deleted) setChats((current) => current.some((chat) => chat.id === id) ? current : [deleted, ...current]);
+        setChatSyncStatus(`Could not delete chat: ${deleteError.message}`);
+      } else {
+        setChatSyncStatus("Chat deleted from your account.");
+      }
+    }
   }
 
   const displayModel = models.find((item) => item.id === model)?.name || "Free Model Router";
@@ -376,10 +486,11 @@ export default function Home() {
           ))}
         </div>
         <div className="sidebar-bottom">
+          {authUser && chatSyncStatus && <p className="chat-sync-status" role="status">{chatSyncStatus}</p>}
           <div className="connection-pill"><span className="connection-dot" /><span>Free OpenRouter · Groq free tier</span></div>
           <div className="user-card">
             <div className="avatar">{authUser?.email?.[0]?.toUpperCase() || "K"}</div>
-            <div className="user-meta"><strong>{authUser?.email || "Your space"}</strong><span>{authUser ? "Cloud memory enabled" : "Personal assistant"}</span></div>
+            <div className="user-meta"><strong>{authUser?.email || "Your space"}</strong><span>{authUser ? "Cloud chats & memory" : "Personal assistant"}</span></div>
             {authUser
               ? <button className="account-action" onClick={() => { setMemoryStatus(""); setMemoryOpen(true); }}>Memory</button>
               : <button className="account-action" onClick={() => { setAuthMessage(""); setAuthOpen(true); }} disabled={!authReady}>{authReady ? (supabaseClient ? "Sign in" : "Memory") : "Loading…"}</button>}
