@@ -102,7 +102,6 @@ export default function Home() {
       if (event === "SIGNED_IN") {
         setAuthOpen(false);
         setMemoryStatus("");
-        setMemoryOpen(true);
       }
       if (!session) setMemoryText("");
     });
