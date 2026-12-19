@@ -125,6 +125,23 @@ button { color: inherit; }
 .message-content { min-width: 0; flex: 1; padding-top: 1px; }
 .message-author { color: #67705f; font-size: 10px; font-weight: 700; }
 .message-text { color: #42473f; font-size: 13px; line-height: 1.8; white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 5px; }
+.assistant-markdown { white-space: normal; }
+.assistant-markdown > :first-child { margin-top: 0; }
+.assistant-markdown > :last-child { margin-bottom: 0; }
+.assistant-markdown p { margin: 0 0 11px; }
+.assistant-markdown h1, .assistant-markdown h2, .assistant-markdown h3, .assistant-markdown h4 { margin: 18px 0 8px; color: #333a30; line-height: 1.4; }
+.assistant-markdown h1 { font-size: 20px; }.assistant-markdown h2 { font-size: 17px; }.assistant-markdown h3, .assistant-markdown h4 { font-size: 14px; }
+.assistant-markdown ul, .assistant-markdown ol { margin: 7px 0 13px; padding-left: 23px; }
+.assistant-markdown li { margin: 3px 0; padding-left: 2px; }
+.assistant-markdown blockquote { margin: 9px 0; padding: 2px 0 2px 12px; border-left: 3px solid #c9d9b8; color: #747d6d; }
+.assistant-markdown a { color: #547346; text-decoration: underline; text-decoration-color: #b7cba7; text-underline-offset: 2px; }
+.assistant-markdown code { padding: 2px 5px; border: 1px solid #edf0e9; border-radius: 5px; color: #596747; background: #f6f8f3; font: .9em ui-monospace, SFMono-Regular, Consolas, monospace; }
+.assistant-markdown pre { overflow-x: auto; margin: 10px 0 14px; padding: 12px 14px; border: 1px solid #e8ece3; border-radius: 9px; background: #f8faf6; white-space: pre; }
+.assistant-markdown pre code { padding: 0; border: 0; background: transparent; color: #3f4938; }
+.assistant-markdown table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; margin: 10px 0 14px; font-size: 11px; }
+.assistant-markdown th, .assistant-markdown td { padding: 6px 9px; border: 1px solid #e5e9df; text-align: left; }
+.assistant-markdown th { background: #f5f7f1; font-weight: 700; }
+.markdown-image-alt { color: #8b9185; font-style: italic; }
 .source-list { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 12px; }
 .source-list-label { flex: 0 0 100%; color: #a0a59a; letter-spacing: 1px; font-size: 8px; font-weight: 700; }
 .source-card { display: flex; align-items: center; gap: 7px; max-width: min(270px, 100%); padding: 7px 9px; border: 1px solid #e8ece2; border-radius: 8px; color: #66745b; background: #fbfcf9; text-decoration: none; }
