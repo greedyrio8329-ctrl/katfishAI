@@ -15,9 +15,11 @@ Keep keys in `.env.local` or a hosting secrets manager. Never expose them in bro
 
 Groq is optional and requires `GROQ_API_KEY` in the server environment. Katfish exposes only the allowlisted GPT-OSS 20B, GPT-OSS 120B, and Qwen 3.8 27B IDs when the key's live model catalog includes them. Use a key associated with Groq's free tier; its usage limits apply, and exhausted limits can make requests fail. Katfish does not retry through another provider or switch to paid models. The app cannot inspect your Groq billing plan, so don't configure a paid-tier key if avoiding charges.
 
+Cloud memory uses Supabase Auth email magic links and a per-user note capped at 4,000 characters. The note is editable or deletable, stored under a row-level-security policy, and retrieved server-side only for the signed-in user before a chat request. It is included as context in that request, so avoid putting secrets or highly sensitive information in it. The Supabase publishable key is intentionally public; never expose a Supabase secret/service-role key in the browser.
+
 ## Deploy
 
-For Vercel, add `OPENROUTER_API_KEY` under Project Settings → Environment Variables for Preview and Production, then redeploy. To enable Groq, separately add `GROQ_API_KEY` for a Groq free-tier account and redeploy; don't add a key tied to a paid tier if avoiding charges.
+For Vercel, add `OPENROUTER_API_KEY` under Project Settings → Environment Variables for Preview and Production. Cloud memory also needs `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`; use only the publishable key, never a service-role secret. To enable Groq, separately add `GROQ_API_KEY` for a Groq free-tier account and redeploy; don't add a key tied to a paid tier if avoiding charges.
 
 ## Free-model discovery sources
 

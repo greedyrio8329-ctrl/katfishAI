@@ -8,6 +8,7 @@
     "start": "next start --hostname 0.0.0.0"
   },
   "dependencies": {
+    "@supabase/supabase-js": "^2.120.1",
     "next": "^15.3.3",
     "postcss": "^8.5.35",
     "react": "^19.0.0",

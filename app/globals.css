@@ -33,9 +33,37 @@ button { color: inherit; }
 .connection-dot { width: 7px; height: 7px; border-radius: 50%; background: #8fb979; box-shadow: 0 0 0 3px #e9f0e1; display: inline-block; flex: 0 0 auto; }
 .user-card { display: flex; align-items: center; padding: 15px 4px 1px; gap: 9px; }
 .avatar, .user-message-avatar { width: 31px; height: 31px; display: grid; place-items: center; background: #e6eedb; border: 1px solid #dce6ce; border-radius: 50%; color: #61714d; font: 700 12px 'Manrope', sans-serif; }
-.user-meta { display: flex; flex-direction: column; gap: 2px; font-size: 11px; }
-.user-meta strong { font-weight: 600; color: #50564b; }
+.user-meta { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 2px; font-size: 11px; }
+.user-meta strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: #50564b; }
 .user-meta span { color: #a1a59c; font-size: 9px; }
+.account-action { padding: 6px 8px; border: 1px solid #e0e6d9; border-radius: 7px; color: #526747; background: #fff; cursor: pointer; font-size: 9px; font-weight: 600; }
+.account-action:hover:not(:disabled) { background: #f0f5e9; }
+.account-action:disabled { cursor: wait; opacity: .55; }
+.signout-button, .signout-inline { margin: 6px 0 0 43px; padding: 0; border: 0; color: #969b91; background: transparent; cursor: pointer; font-size: 9px; }
+.signout-button:hover, .signout-inline:hover { color: #5d6e50; }
+.modal-backdrop { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: 18px; background: #17201780; backdrop-filter: blur(3px); }
+.feature-modal { width: min(100%, 430px); max-height: min(90vh, 680px); overflow: auto; position: relative; padding: 30px; border: 1px solid #e7eadf; border-radius: 18px; background: #fff; box-shadow: 0 24px 80px #121a1250; }
+.modal-close { position: absolute; top: 13px; right: 13px; display: grid; }
+.modal-eyebrow { color: #80936c; font-size: 9px; font-weight: 700; letter-spacing: 1.5px; }
+.feature-modal h2 { margin: 9px 28px 8px 0; color: #30372c; font: 700 22px/1.25 'Manrope', sans-serif; letter-spacing: -.6px; }
+.modal-copy { margin: 0 0 18px; color: #858b7e; font-size: 12px; line-height: 1.65; }
+.feature-form { display: flex; flex-direction: column; gap: 8px; }
+.feature-form label, .memory-label { color: #5e6657; font-size: 10px; font-weight: 700; }
+.feature-form input, .memory-textarea { width: 100%; border: 1px solid #e3e8dc; border-radius: 9px; outline: 0; padding: 11px 12px; color: #3f473a; background: #fcfdfb; font: inherit; font-size: 12px; }
+.feature-form input:focus, .memory-textarea:focus { border-color: #aabe94; box-shadow: 0 0 0 3px #dce9d044; }
+.modal-primary, .modal-secondary { min-height: 38px; padding: 0 14px; border: 0; border-radius: 9px; cursor: pointer; font-size: 11px; font-weight: 700; }
+.modal-primary { color: #f7fbf3; background: #294330; }
+.modal-primary:hover:not(:disabled) { background: #3c5c43; }
+.modal-primary:disabled, .modal-secondary:disabled { cursor: wait; opacity: .58; }
+.modal-secondary { color: #5e6758; background: #f0f2ec; }
+.modal-status { margin: 12px 0 0; color: #587347; font-size: 11px; line-height: 1.5; }
+.modal-privacy { margin: 17px 0 0; padding-top: 13px; border-top: 1px solid #eff0eb; color: #9a9f95; font-size: 10px; line-height: 1.6; }
+.memory-label { display: flex; justify-content: space-between; margin: 5px 0 7px; }
+.memory-label span { color: #a2a69d; font-weight: 400; }
+.memory-textarea { min-height: 150px; resize: vertical; line-height: 1.6; }
+.memory-actions { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 13px; }
+.danger-action { color: #a05244; background: #fbf0ed; }
+.signout-inline { margin-left: 0; margin-top: 14px; }
 .user-menu { margin-left: auto; color: #989d93; letter-spacing: 2px; }
 .main-panel { display: flex; flex-direction: column; flex: 1; min-width: 0; height: 100%; position: relative; }
 .topbar { height: 67px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #f0f0eb; padding: 0 36px; background: rgba(251,252,249,.94); z-index: 3; }

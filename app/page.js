@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { getSupabaseBrowserClient } from "../lib/supabase-browser.js";
 
 const starterPrompts = [
   { icon: "✦", title: "Help me learn", text: "Explain a topic I'm curious about in a simple, memorable way." },
@@ -41,9 +42,21 @@ export default function Home() {
   const [error, setError] = useState("");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [modelsOpen, setModelsOpen] = useState(false);
+  const [supabaseClient, setSupabaseClient] = useState(null);
+  const [authUser, setAuthUser] = useState(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [authOpen, setAuthOpen] = useState(false);
+  const [authEmail, setAuthEmail] = useState("");
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authMessage, setAuthMessage] = useState("");
+  const [memoryOpen, setMemoryOpen] = useState(false);
+  const [memoryText, setMemoryText] = useState("");
+  const [memoryBusy, setMemoryBusy] = useState(false);
+  const [memoryStatus, setMemoryStatus] = useState("");
   const endRef = useRef(null);
   const textareaRef = useRef(null);
   const abortRef = useRef(null);
+  const sessionRef = useRef(null);
 
   useEffect(() => {
     try {
@@ -54,6 +67,122 @@ export default function Home() {
       if (Array.isArray(data.models)) setModels(data.models);
     }).catch(() => {});
   }, []);
+
+  useEffect(() => {
+    const client = getSupabaseBrowserClient();
+    if (!client) {
+      setAuthReady(true);
+      return;
+    }
+
+    setSupabaseClient(client);
+    let active = true;
+    client.auth.getSession().then(({ data }) => {
+      if (!active) return;
+      sessionRef.current = data.session;
+      setAuthUser(data.session?.user || null);
+      setAuthReady(true);
+    }).catch(() => setAuthReady(true));
+
+    const { data: { subscription } } = client.auth.onAuthStateChange((event, session) => {
+      sessionRef.current = session;
+      setAuthUser(session?.user || null);
+      setAuthReady(true);
+      if (event === "SIGNED_IN") {
+        setAuthOpen(false);
+        setMemoryStatus("");
+        setMemoryOpen(true);
+      }
+      if (!session) setMemoryText("");
+    });
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!supabaseClient || !authUser?.id) {
+      setMemoryText("");
+      return;
+    }
+
+    let active = true;
+    setMemoryBusy(true);
+    supabaseClient.from("katfish_memories").select("content")
+      .eq("user_id", authUser.id).maybeSingle()
+      .then(({ data, error: memoryError }) => {
+        if (!active) return;
+        setMemoryText(memoryError ? "" : data?.content || "");
+        setMemoryStatus(memoryError ? "Could not load your saved memory." : "");
+      })
+      .catch(() => {
+        if (active) setMemoryStatus("Could not load your saved memory.");
+      })
+      .finally(() => {
+        if (active) setMemoryBusy(false);
+      });
+    return () => { active = false; };
+  }, [supabaseClient, authUser?.id]);
+
+  async function sendSignInLink(event) {
+    event.preventDefault();
+    if (!supabaseClient || !authEmail.trim()) return;
+    setAuthBusy(true);
+    setAuthMessage("");
+    const { error: signInError } = await supabaseClient.auth.signInWithOtp({
+      email: authEmail.trim(),
+      options: { emailRedirectTo: window.location.origin },
+    });
+    setAuthMessage(signInError
+      ? signInError.message
+      : "Sign-in link sent. Check your email, then return here to use cloud memory.");
+    setAuthBusy(false);
+  }
+
+  async function signOut() {
+    if (!supabaseClient) return;
+    setAuthBusy(true);
+    const { error: signOutError } = await supabaseClient.auth.signOut();
+    if (signOutError) setAuthMessage(signOutError.message);
+    else {
+      setAuthOpen(false);
+      setMemoryOpen(false);
+      setAuthMessage("");
+    }
+    setAuthBusy(false);
+  }
+
+  async function saveMemory() {
+    if (!supabaseClient || !authUser || memoryBusy) return;
+    const content = memoryText.trim();
+    if (content.length > 4000) {
+      setMemoryStatus("Memory must be 4,000 characters or fewer.");
+      return;
+    }
+
+    setMemoryBusy(true);
+    setMemoryStatus("");
+    const result = content
+      ? await supabaseClient.from("katfish_memories").upsert({ user_id: authUser.id, content }, { onConflict: "user_id" })
+      : await supabaseClient.from("katfish_memories").delete().eq("user_id", authUser.id);
+    setMemoryStatus(result.error ? result.error.message : content ? "Memory saved to your account." : "Memory cleared.");
+    if (!result.error) setMemoryText(content);
+    setMemoryBusy(false);
+  }
+
+  async function clearMemory() {
+    if (!supabaseClient || !authUser || memoryBusy || !window.confirm("Delete your saved Katfish memory?")) return;
+    setMemoryBusy(true);
+    setMemoryStatus("");
+    const { error: deleteError } = await supabaseClient.from("katfish_memories").delete().eq("user_id", authUser.id);
+    if (deleteError) setMemoryStatus(deleteError.message);
+    else {
+      setMemoryText("");
+      setMemoryStatus("Memory cleared.");
+    }
+    setMemoryBusy(false);
+  }
 
   useEffect(() => {
     try { localStorage.setItem("katfish-chats", JSON.stringify(chats)); } catch {}
@@ -108,9 +237,14 @@ export default function Home() {
           : chat));
       };
 
+      const headers = { "Content-Type": "application/json" };
+      const { data: { session } } = supabaseClient
+        ? await supabaseClient.auth.getSession()
+        : { data: { session: null } };
+      if (session?.access_token) headers.Authorization = `Bearer ${session.access_token}`;
       const response = await fetch("/api/chat", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers,
         body: JSON.stringify({ model, messages: nextMessages }),
         signal: controller.signal,
       });
@@ -156,7 +290,7 @@ export default function Home() {
       setIsStreaming(false);
       abortRef.current = null;
     }
-  }, [activeId, chats, input, isStreaming, model]);
+  }, [activeId, chats, input, isStreaming, model, supabaseClient]);
 
   function onSubmit(event) {
     event.preventDefault();
@@ -185,6 +319,43 @@ export default function Home() {
 
   return (
     <main className="app-shell">
+      {authOpen && <div className="modal-backdrop" onClick={() => setAuthOpen(false)}>
+        <section className="feature-modal" role="dialog" aria-modal="true" aria-labelledby="auth-modal-title" onClick={(event) => event.stopPropagation()}>
+          <button className="icon-button modal-close" aria-label="Close" onClick={() => setAuthOpen(false)}><Icon name="close" /></button>
+          <span className="modal-eyebrow">YOUR KATFISH ACCOUNT</span>
+          <h2 id="auth-modal-title">Sign in for cloud memory</h2>
+          {!supabaseClient
+            ? <p className="modal-copy">Cloud memory needs Supabase settings. Add the public project URL and publishable key to your environment, then reload Katfish.</p>
+            : authUser
+              ? <p className="modal-copy">Signed in as {authUser.email}. Your saved memory is private to your account.</p>
+              : <>
+                <p className="modal-copy">We’ll email you a secure sign-in link. No password needed.</p>
+                <form className="feature-form" onSubmit={sendSignInLink}>
+                  <label htmlFor="account-email">Email address</label>
+                  <input id="account-email" type="email" autoComplete="email" required value={authEmail} onChange={(event) => setAuthEmail(event.target.value)} placeholder="you@example.com" />
+                  <button className="modal-primary" type="submit" disabled={authBusy}>{authBusy ? "Sending…" : "Email me a sign-in link"}</button>
+                </form>
+              </>}
+          {authMessage && <p className="modal-status" role="status">{authMessage}</p>}
+          <p className="modal-privacy">Memory stays in your account, is editable or deletable, and is sent to the selected model as chat context.</p>
+        </section>
+      </div>}
+      {memoryOpen && authUser && <div className="modal-backdrop" onClick={() => setMemoryOpen(false)}>
+        <section className="feature-modal memory-modal" role="dialog" aria-modal="true" aria-labelledby="memory-modal-title" onClick={(event) => event.stopPropagation()}>
+          <button className="icon-button modal-close" aria-label="Close" onClick={() => setMemoryOpen(false)}><Icon name="close" /></button>
+          <span className="modal-eyebrow">ACCOUNT MEMORY</span>
+          <h2 id="memory-modal-title">What should Katfish remember?</h2>
+          <p className="modal-copy">Add details and preferences to carry into future chats. This note is private to your account and is sent to the model when you chat.</p>
+          <label className="memory-label" htmlFor="memory-note">Your memory <span>{memoryText.length}/4,000</span></label>
+          <textarea id="memory-note" className="memory-textarea" maxLength={4000} value={memoryText} onChange={(event) => setMemoryText(event.target.value)} placeholder="For example: Call me Sam. I’m learning React. Prefer concise explanations with examples." disabled={memoryBusy} />
+          {memoryStatus && <p className="modal-status" role="status">{memoryStatus}</p>}
+          <div className="memory-actions">
+            <button className="modal-secondary danger-action" type="button" onClick={clearMemory} disabled={memoryBusy || !memoryText}>Clear memory</button>
+            <button className="modal-primary" type="button" onClick={saveMemory} disabled={memoryBusy}>{memoryBusy ? "Saving…" : "Save memory"}</button>
+          </div>
+          <button className="signout-inline" onClick={signOut} disabled={authBusy}>Sign out of {authUser.email}</button>
+        </section>
+      </div>}
       {sidebarOpen && <button className="mobile-scrim" aria-label="Close menu" onClick={() => setSidebarOpen(false)} />}
       <aside className={`sidebar ${sidebarOpen ? "sidebar-open" : ""}`}>
         <div className="brand-row">
@@ -206,7 +377,14 @@ export default function Home() {
         </div>
         <div className="sidebar-bottom">
           <div className="connection-pill"><span className="connection-dot" /><span>Free OpenRouter · Groq free tier</span></div>
-          <div className="user-card"><div className="avatar">K</div><div className="user-meta"><strong>Your space</strong><span>Personal assistant</span></div><span className="user-menu">···</span></div>
+          <div className="user-card">
+            <div className="avatar">{authUser?.email?.[0]?.toUpperCase() || "K"}</div>
+            <div className="user-meta"><strong>{authUser?.email || "Your space"}</strong><span>{authUser ? "Cloud memory enabled" : "Personal assistant"}</span></div>
+            {authUser
+              ? <button className="account-action" onClick={() => { setMemoryStatus(""); setMemoryOpen(true); }}>Memory</button>
+              : <button className="account-action" onClick={() => { setAuthMessage(""); setAuthOpen(true); }} disabled={!authReady}>{authReady ? (supabaseClient ? "Sign in" : "Memory") : "Loading…"}</button>}
+          </div>
+          {authUser && <button className="signout-button" onClick={signOut} disabled={authBusy}>Sign out</button>}
         </div>
       </aside>
 
