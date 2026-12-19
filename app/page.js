@@ -22,6 +22,7 @@ function Icon({ name, size = 18 }) {
     close: <><path d="m18 6-12 12M6 6l12 12"/></>,
     trash: <><path d="M4 7h16M10 11v6M14 11v6M5 7l1 14h12l1-14M9 7V4h6v3"/></>,
     arrow: <><path d="M7 17 17 7M7 7h10v10"/></>,
+    globe: <><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18"/></>,
   };
   return <svg {...common}>{paths[name]}</svg>;
 }
@@ -39,6 +40,7 @@ export default function Home() {
   const [models, setModels] = useState([]);
   const [modelQuery, setModelQuery] = useState("");
   const [isStreaming, setIsStreaming] = useState(false);
+  const [webSearch, setWebSearch] = useState(false);
   const [error, setError] = useState("");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [modelsOpen, setModelsOpen] = useState(false);
@@ -331,8 +333,8 @@ export default function Home() {
     setError("");
     setInput("");
     const chatId = activeId || `${Date.now()}`;
-    const userMessage = { role: "user", content: prompt };
-    const assistantMessage = { role: "assistant", content: "" };
+    const userMessage = { role: "user", content: prompt, ...(webSearch ? { webSearch: true } : {}) };
+    const assistantMessage = { role: "assistant", content: "", ...(webSearch ? { sources: [] } : {}) };
     const previous = chats.find((chat) => chat.id === chatId);
     const nextMessages = [...(previous?.messages || []), userMessage];
     const nextChat = {
@@ -356,6 +358,11 @@ export default function Home() {
           ? { ...chat, updatedAt: Date.now(), messages: chat.messages.map((message, index) => index === chat.messages.length - 1 ? { ...message, content: answer } : message) }
           : chat));
       };
+      const updateSources = (sources) => {
+        setChats((current) => current.map((chat) => chat.id === chatId
+          ? { ...chat, messages: chat.messages.map((message, index) => index === chat.messages.length - 1 ? { ...message, sources } : message) }
+          : chat));
+      };
 
       const headers = { "Content-Type": "application/json" };
       const { data: { session } } = supabaseClient
@@ -365,7 +372,7 @@ export default function Home() {
       const response = await fetch("/api/chat", {
         method: "POST",
         headers,
-        body: JSON.stringify({ model, messages: nextMessages }),
+        body: JSON.stringify({ model, messages: nextMessages, webSearch }),
         signal: controller.signal,
       });
       if (!response.ok) {
@@ -390,6 +397,10 @@ export default function Home() {
           try {
             const event = JSON.parse(data);
             if (event.error?.message) throw new Error(event.error.message);
+            if (Array.isArray(event.katfish_sources)) {
+              updateSources(event.katfish_sources);
+              continue;
+            }
             const delta = event.choices?.[0]?.delta?.content;
             if (typeof delta === "string") updateAnswer(answer + delta);
           } catch (parseError) {
@@ -410,7 +421,7 @@ export default function Home() {
       setIsStreaming(false);
       abortRef.current = null;
     }
-  }, [activeId, chats, input, isStreaming, model, supabaseClient]);
+  }, [activeId, chats, input, isStreaming, model, supabaseClient, webSearch]);
 
   function onSubmit(event) {
     event.preventDefault();
@@ -572,7 +583,7 @@ export default function Home() {
               <div className="conversation-heading"><div><span className="conversation-label">YOUR CONVERSATION</span><h2>{activeChat?.title || "New chat"}</h2></div><span className="model-caption"><span className="connection-dot" /> {displayModel}</span></div>
               {messages.map((message, index) => <article className={`message-row ${message.role === "user" ? "user-row" : "assistant-row"}`} key={`${activeId}-${index}`}>
                 {message.role === "assistant" && <div className="message-avatar"><Icon name="spark" size={17} /></div>}
-                <div className="message-content"><span className="message-author">{message.role === "user" ? "You" : "Katfish"}</span><div className="message-text">{message.content || (isStreaming && index === messages.length - 1 ? <span className="typing-dots"><i/><i/><i/></span> : "")}</div></div>
+                <div className="message-content"><span className="message-author">{message.role === "user" ? "You" : "Katfish"}{message.webSearch && <span className="searched-badge">· Web search</span>}</span><div className="message-text">{message.content || (isStreaming && index === messages.length - 1 ? <span className="typing-dots"><i/><i/><i/></span> : "")}</div>{message.role === "assistant" && message.sources?.length > 0 && <div className="source-list"><span className="source-list-label">SOURCES</span>{message.sources.map((source, sourceIndex) => <a className="source-card" key={`${source.url}-${sourceIndex}`} href={source.url} target="_blank" rel="noreferrer"><span className="source-number">{sourceIndex + 1}</span><span className="source-info"><strong>{source.title}</strong><small>{source.url.replace(/^https?:\/\//, "").split("/")[0]}</small></span><Icon name="arrow" size={13} /></a>)}</div>}</div>
                 {message.role === "user" && <div className="user-message-avatar">Y</div>}
               </article>)}
               <div ref={endRef} />
@@ -584,7 +595,7 @@ export default function Home() {
           {error && <div className="error-banner"><span>{error}</span><button onClick={() => setError("")}>Dismiss</button></div>}
           <form className="composer" onSubmit={onSubmit}>
             <textarea ref={textareaRef} value={input} onChange={(event) => setInput(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); onSubmit(event); } }} placeholder="Ask anything, or just start typing…" rows={1} aria-label="Message Katfish" />
-            <div className="composer-footer"><span className="composer-hint"><span className="hint-spark">✦</span> Curious minds welcome <span className="shortcut-hint">↵ to send · shift + ↵ for a new line</span></span>
+            <div className="composer-footer"><div className="composer-tools"><button type="button" className={`search-toggle ${webSearch ? "search-toggle-active" : ""}`} onClick={() => setWebSearch((enabled) => !enabled)} aria-pressed={webSearch} title={webSearch ? "Turn web search off" : "Search the web for this question"}><Icon name="globe" size={14} /><span>Search</span></button><span className="composer-hint"><span className="hint-spark">✦</span> Curious minds welcome <span className="shortcut-hint">↵ to send · shift + ↵ for a new line</span></span></div>
               {isStreaming ? <button type="button" className="send-button stop-button" onClick={() => abortRef.current?.abort()} aria-label="Stop generating"><span className="stop-square" /></button> : <button type="submit" className="send-button" disabled={!input.trim()} aria-label="Send message"><Icon name="send" size={17} /></button>}
             </div>
           </form>

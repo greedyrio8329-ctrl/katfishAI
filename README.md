@@ -9,7 +9,8 @@ A personal all-purpose chat app that offers free OpenRouter models and, when con
 3. Copy `.env.example` to `.env.local`.
 4. Create an API key in [OpenRouter](https://openrouter.ai/keys), then set it as `OPENROUTER_API_KEY` in `.env.local`.
 5. Optional: create a key for a Groq free-tier account and set `GROQ_API_KEY` in `.env.local` to enable the supported Groq free-tier models.
-6. Start the app with `npm run dev`.
+6. Optional: create a Tavily API key and set `TAVILY_API_KEY` in `.env.local` to enable Search in the composer. Review Tavily's current plan, quota, and billing terms before using it; search has a separate provider quota and may not be free.
+7. Start the app with `npm run dev`.
 
 Keep keys in `.env.local` or a hosting secrets manager. Never expose them in browser code or commit them to Git. OpenRouter chat calls go from the server to OpenRouter's OpenAI-compatible endpoint (`https://openrouter.ai/api/v1/chat/completions`). Free models have low usage limits, may be busy or unavailable, and the catalog changes. OpenRouter says its free-model API quota is limited; see [free-model docs](https://openrouter.ai/docs/guides/routing/routers/free-router) and [rate-limit FAQ](https://openrouter.ai/docs/faq). To stay free, use only the built-in router or models marked `:free`; the app rejects paid model IDs.
 
@@ -19,7 +20,7 @@ Cloud features use Supabase Auth email magic links and optional Google OAuth. Go
 
 ## Deploy
 
-For Vercel, add `OPENROUTER_API_KEY` under Project Settings → Environment Variables for Preview and Production. Cloud memory also needs `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`; use only the publishable key, never a service-role secret. To enable Groq, separately add `GROQ_API_KEY` for a Groq free-tier account and redeploy; don't add a key tied to a paid tier if avoiding charges.
+For Vercel, add `OPENROUTER_API_KEY` under Project Settings → Environment Variables for Preview and Production. Cloud memory also needs `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`; use only the publishable key, never a service-role secret. To enable Groq, separately add `GROQ_API_KEY` for a Groq free-tier account and redeploy; don't add a key tied to a paid tier if avoiding charges. To enable web search, add `TAVILY_API_KEY` as a server-only environment variable and redeploy. Search uses a separate provider quota and may incur cost under Tavily's current plan; review its terms before enabling it.
 
 ## Free-model discovery sources
 
@@ -31,4 +32,4 @@ To honor the no-payment requirement, OpenRouter options are restricted to `openr
 
 ## Scope
 
-Open-weight community models (including Llama, Qwen, and DeepSeek variants when available) are not Claude or GPT, and must not be described as copies. Image generation, voice, web search, and other provider integrations are not wired in.
+Open-weight community models (including Llama, Qwen, and DeepSeek variants when available) are not Claude or GPT, and must not be described as copies. Image generation, voice, file uploads, and other provider integrations are not wired in. Optional web search is available when `TAVILY_API_KEY` is configured; Katfish sends the latest user query to Tavily, passes up to five result excerpts to the selected model, and displays the linked sources below the response. Search results are untrusted input, and search-provider quota or charges are separate from free model inference.
