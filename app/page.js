@@ -141,14 +141,36 @@ export default function Home() {
     if (!supabaseClient || !authEmail.trim()) return;
     setAuthBusy(true);
     setAuthMessage("");
-    const { error: signInError } = await supabaseClient.auth.signInWithOtp({
-      email: authEmail.trim(),
-      options: { emailRedirectTo: window.location.origin },
-    });
-    setAuthMessage(signInError
-      ? signInError.message
-      : "Sign-in link sent. Check your email to access your cloud chats and memory.");
-    setAuthBusy(false);
+    try {
+      const { error: signInError } = await supabaseClient.auth.signInWithOtp({
+        email: authEmail.trim(),
+        options: { emailRedirectTo: window.location.origin },
+      });
+      setAuthMessage(signInError
+        ? signInError.message
+        : "Sign-in link sent. Check your email to access your cloud chats and memory.");
+    } catch (signInError) {
+      setAuthMessage(signInError?.message || "Could not send the sign-in link. Please try again.");
+    } finally {
+      setAuthBusy(false);
+    }
+  }
+
+  async function signInWithGoogle() {
+    if (!supabaseClient || authBusy) return;
+    setAuthBusy(true);
+    setAuthMessage("");
+    try {
+      const { error: signInError } = await supabaseClient.auth.signInWithOAuth({
+        provider: "google",
+        options: { redirectTo: window.location.origin },
+      });
+      if (signInError) setAuthMessage(signInError.message);
+    } catch (signInError) {
+      setAuthMessage(signInError?.message || "Could not start Google sign-in. Please try again.");
+    } finally {
+      setAuthBusy(false);
+    }
   }
 
   async function signOut() {
@@ -433,17 +455,21 @@ export default function Home() {
         <section className="feature-modal" role="dialog" aria-modal="true" aria-labelledby="auth-modal-title" onClick={(event) => event.stopPropagation()}>
           <button className="icon-button modal-close" aria-label="Close" onClick={() => setAuthOpen(false)}><Icon name="close" /></button>
           <span className="modal-eyebrow">YOUR KATFISH ACCOUNT</span>
-          <h2 id="auth-modal-title">Sign in for cloud memory</h2>
+          <h2 id="auth-modal-title">Sign in to your account</h2>
           {!supabaseClient
             ? <p className="modal-copy">Cloud memory needs Supabase settings. Add the public project URL and publishable key to your environment, then reload Katfish.</p>
             : authUser
               ? <p className="modal-copy">Signed in as {authUser.email}. Your saved memory is private to your account.</p>
               : <>
-                <p className="modal-copy">We’ll email you a secure sign-in link. No password needed.</p>
+                <p className="modal-copy">Sign in to sync your saved chats and account memory across devices.</p>
+                <button className="google-login-button" type="button" onClick={signInWithGoogle} disabled={authBusy}>
+                  <span className="google-g" aria-hidden="true">G</span>{authBusy ? "Connecting…" : "Continue with Google"}
+                </button>
+                <div className="auth-divider"><span>or use email</span></div>
                 <form className="feature-form" onSubmit={sendSignInLink}>
                   <label htmlFor="account-email">Email address</label>
                   <input id="account-email" type="email" autoComplete="email" required value={authEmail} onChange={(event) => setAuthEmail(event.target.value)} placeholder="you@example.com" />
-                  <button className="modal-primary" type="submit" disabled={authBusy}>{authBusy ? "Sending…" : "Email me a sign-in link"}</button>
+                  <button className="modal-primary" type="submit" disabled={authBusy}>{authBusy ? "Working…" : "Email me a sign-in link"}</button>
                 </form>
               </>}
           {authMessage && <p className="modal-status" role="status">{authMessage}</p>}
