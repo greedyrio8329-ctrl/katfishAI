@@ -230,6 +230,7 @@ button { color: inherit; }
   .icon-button { border: 0; background: transparent; color: #72796d; width: 34px; height: 34px; display: grid; place-items: center; cursor: pointer; }
   .mobile-menu { display: grid; margin-left: -8px; }
   .mobile-close { display: grid; margin-left: auto; }
+  .project-delete { display: grid; }
   .brand-row { margin-bottom: 25px; }
   .topbar { height: 59px; padding: 0 14px; }
   .top-context { font-size: 10px; gap: 6px; }

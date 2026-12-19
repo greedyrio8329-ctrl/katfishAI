@@ -372,6 +372,7 @@ export default function Home() {
         }
       }
       setProjects(cloudProjects);
+      setProjectFilter((current) => cloudProjects.some((project) => project.id === current) ? current : null);
       const { data, error: loadError } = await supabaseClient
         .from("katfish_chats")
         .select("id,title,messages,updated_at,project_id")
