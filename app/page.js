@@ -25,6 +25,7 @@ function Icon({ name, size = 18 }) {
     close: <><path d="m18 6-12 12M6 6l12 12"/></>,
     trash: <><path d="M4 7h16M10 11v6M14 11v6M5 7l1 14h12l1-14M9 7V4h6v3"/></>,
     edit: <><path d="m15 5 4 4M4 20l4-.8L19 8a2.8 2.8 0 0 0-4-4L4 15l0 5Z"/></>,
+    download: <><path d="M12 3v12M7 10l5 5 5-5M5 20h14"/></>,
     arrow: <><path d="M7 17 17 7M7 7h10v10"/></>,
     globe: <><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18"/></>,
     image: <><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9" r="1.5"/><path d="m21 15-5-5L5 20"/></>,
@@ -815,6 +816,34 @@ export default function Home() {
     setChatSyncStatus(authUser ? "Chat renamed and syncing to your account." : "Chat renamed on this device.");
   }
 
+  function exportActiveChat() {
+    if (!activeChat) return;
+    const title = activeChat.title || "New chat";
+    const hasAttachments = messages.some((message) => message.attachments?.length);
+    const lines = [`# ${title}`, "", `Exported from Katfish AI on ${new Date().toLocaleString()}`, ""];
+    for (const message of messages) {
+      lines.push(`## ${message.role === "user" ? "You" : "Katfish"}`, "");
+      if (message.content) lines.push(message.content, "");
+      if (message.attachments?.length) {
+        lines.push("Attachments:", ...message.attachments.map((attachment) => `- ${attachment.name || "Image attachment"}`), "");
+      }
+      if (message.sources?.length) {
+        lines.push("Sources:", ...message.sources.map((source) => `- [${source.title || source.url}](${source.url})`), "");
+      }
+    }
+    if (hasAttachments) lines.push("---", "", "Note: Chat exports include attachment filenames only; original image files are not stored in chat history.", "");
+    const blob = new Blob([lines.join("\n")], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    const filename = title.replace(/[^a-zA-Z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80) || "katfish-chat";
+    link.href = url;
+    link.download = `${filename}.md`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
   async function deleteChat(event, id) {
     event.stopPropagation();
     const deleted = chats.find((chat) => chat.id === id);
@@ -994,7 +1023,7 @@ export default function Home() {
             </div>
           ) : (
             <div className="message-list">
-              <div className="conversation-heading"><div><span className="conversation-label">{activeChat?.projectId ? projects.find((project) => project.id === activeChat.projectId)?.name || "PROJECT" : "YOUR CONVERSATION"}</span><h2>{activeChat?.title || "New chat"}</h2></div><div className="conversation-heading-actions">{activeChat && <select className="chat-project-select" aria-label="Move chat to project" value={activeChat.projectId || ""} onChange={(event) => assignChatToProject(event.target.value)}><option value="">No project</option>{projects.map((project) => <option value={project.id} key={project.id}>{project.name}</option>)}</select>}<span className="model-caption"><span className="connection-dot" /> {displayModel}</span></div></div>
+              <div className="conversation-heading"><div><span className="conversation-label">{activeChat?.projectId ? projects.find((project) => project.id === activeChat.projectId)?.name || "PROJECT" : "YOUR CONVERSATION"}</span><h2>{activeChat?.title || "New chat"}</h2></div><div className="conversation-heading-actions">{activeChat && <><button type="button" className="export-chat-button" onClick={exportActiveChat} disabled={isStreaming} aria-label="Export chat as Markdown" title="Download this conversation as a Markdown file"><Icon name="download" size={14}/><span>Export</span></button><select className="chat-project-select" aria-label="Move chat to project" value={activeChat.projectId || ""} onChange={(event) => assignChatToProject(event.target.value)}><option value="">No project</option>{projects.map((project) => <option value={project.id} key={project.id}>{project.name}</option>)}</select></>}<span className="model-caption"><span className="connection-dot" /> {displayModel}</span></div></div>
               {messages.map((message, index) => <article className={`message-row ${message.role === "user" ? "user-row" : "assistant-row"}`} key={`${activeId}-${index}`}>
                 {message.role === "assistant" && <div className="message-avatar"><Icon name="spark" size={17} /></div>}
                 <div className="message-content"><span className="message-author">{message.role === "user" ? "You" : "Katfish"}{message.webSearch && <span className="searched-badge">· Web search</span>}</span><div className={`message-text ${message.role === "assistant" ? "assistant-markdown" : ""}`}>{message.content ? message.role === "assistant" ? <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ a: ({ children, href }) => <a href={href} target="_blank" rel="noreferrer">{children}</a>, img: ({ alt }) => <span className="markdown-image-alt">[Image: {alt || "external image"}]</span> }}>{message.content}</ReactMarkdown> : message.content : isStreaming && index === messages.length - 1 ? <span className="typing-dots"><i/><i/><i/></span> : ""}</div>{message.role === "assistant" && message.content && <button type="button" className={`speak-button ${speakingMessageId === `${activeId}-${index}` ? "speak-button-active" : ""}`} onClick={() => toggleReadAloud(`${activeId}-${index}`, message.content)} aria-label={speakingMessageId === `${activeId}-${index}` ? "Stop spoken reply" : "Read reply aloud"}><Icon name="volume" size={14}/><span>{speakingMessageId === `${activeId}-${index}` ? "Stop" : "Read aloud"}</span></button>}{message.role === "assistant" && message.sources?.length > 0 && <div className="source-list"><span className="source-list-label">SOURCES</span>{message.sources.map((source, sourceIndex) => <a className="source-card" key={`${source.url}-${sourceIndex}`} href={source.url} target="_blank" rel="noreferrer"><span className="source-number">{sourceIndex + 1}</span><span className="source-info"><strong>{source.title}</strong><small>{source.url.replace(/^https?:\/\//, "").split("/")[0]}</small></span><Icon name="arrow" size={13} /></a>)}</div>}</div>

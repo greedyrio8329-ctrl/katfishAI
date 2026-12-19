@@ -138,6 +138,9 @@ button { color: inherit; }
 .message-list { width: min(770px, calc(100% - 60px)); margin: 0 auto; padding: 40px 0 24px; }
 .conversation-heading { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; padding-bottom: 19px; margin-bottom: 28px; border-bottom: 1px solid #eeefe9; }
 .conversation-heading-actions { display: flex; align-items: center; gap: 10px; }
+.export-chat-button { display: inline-flex; align-items: center; gap: 5px; height: 29px; padding: 0 9px; border: 1px solid #e6e9e1; border-radius: 7px; color: #687361; background: #fff; cursor: pointer; font: inherit; font-size: 9px; }
+.export-chat-button:hover:not(:disabled) { color: #43583a; border-color: #cbdcbe; background: #f8fbf5; }
+.export-chat-button:disabled { cursor: wait; opacity: .5; }
 .chat-project-select { max-width: 150px; height: 29px; padding: 0 8px; border: 1px solid #e6e9e1; border-radius: 7px; color: #777f70; background: #fff; outline: none; font: inherit; font-size: 9px; }
 .chat-project-select:focus { border-color: #b9d49c; box-shadow: 0 0 0 2px #dce9d055; }
 .conversation-label { color: #9ca293; font-size: 9px; letter-spacing: 1.4px; font-weight: 700; }
