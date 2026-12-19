@@ -49,6 +49,8 @@ button { color: inherit; }
 .model-name { max-width: 140px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .model-menu { position: absolute; top: 42px; right: 0; width: 265px; max-height: 355px; overflow: auto; background: #fff; border: 1px solid #eaede5; border-radius: 12px; box-shadow: 0 14px 40px #242a1c18; padding: 9px; z-index: 10; }
 .model-menu-label { padding: 5px 9px 8px; margin: 0; color: #a0a59a; letter-spacing: 1px; font-size: 9px; font-weight: 700; }
+.model-search { width: calc(100% - 12px); margin: 0 6px 7px; padding: 8px 9px; border: 1px solid #e8ebe3; border-radius: 7px; outline: none; color: #454c40; background: #fbfcf9; font: inherit; font-size: 11px; }
+.model-search:focus { border-color: #a9bd91; box-shadow: 0 0 0 2px #dce9d0; }
 .model-option { display: flex; flex-direction: column; width: 100%; gap: 3px; text-align: left; padding: 9px 10px; background: transparent; border: 0; border-radius: 7px; color: #454c40; cursor: pointer; font-size: 11px; }
 .model-option:hover, .model-selected { background: #f1f5eb; }
 .model-option small { color: #989e92; font-size: 9px; }

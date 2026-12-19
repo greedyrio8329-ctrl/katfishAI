@@ -36,6 +36,7 @@ export default function Home() {
   const [input, setInput] = useState("");
   const [model, setModel] = useState("openrouter/free");
   const [models, setModels] = useState([]);
+  const [modelQuery, setModelQuery] = useState("");
   const [isStreaming, setIsStreaming] = useState(false);
   const [error, setError] = useState("");
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -176,6 +177,8 @@ export default function Home() {
   }
 
   const displayModel = models.find((item) => item.id === model)?.name || "Free Model Router";
+  const visibleModels = models.filter((item) => `${item.name} ${item.id}`.toLowerCase().includes(modelQuery.trim().toLowerCase()));
+  const freeModelCount = models.filter((item) => item.id !== "openrouter/free").length;
 
   return (
     <main className="app-shell">
@@ -216,9 +219,12 @@ export default function Home() {
               {modelsOpen && <>
                 <button className="click-away" aria-label="Close model menu" onClick={() => setModelsOpen(false)} />
                 <div className="model-menu">
-                  <p className="model-menu-label">CHOOSE A MODEL</p>
-                  {models.map((item) => <button key={item.id} className={`model-option ${model === item.id ? "model-selected" : ""}`} onClick={() => { setModel(item.id); setModelsOpen(false); }}><span>{item.name}</span><small>{item.id === "openrouter/free" ? "Automatically picks from free models only" : "Free variant · no paid fallback"}</small></button>)}
+                  <p className="model-menu-label">ALL FREE TEXT MODELS · {freeModelCount}</p>
+                  <input className="model-search" type="search" value={modelQuery} onChange={(event) => setModelQuery(event.target.value)} placeholder="Search models…" aria-label="Search free models" />
+                  {visibleModels.map((item) => <button key={item.id} className={`model-option ${model === item.id ? "model-selected" : ""}`} onClick={() => { setModel(item.id); setModelsOpen(false); setModelQuery(""); }}><span>{item.name}</span><small>{item.id === "openrouter/free" ? "Automatically picks from free models only" : item.id}</small></button>)}
                   {!models.length && <p className="models-hint">Free model catalog is unavailable right now. The free router can still be selected.</p>}
+                  {!!models.length && !visibleModels.length && <p className="models-hint">No free models match that search.</p>}
+                  <p className="models-hint">Free endpoints can be rate-limited or temporarily unavailable.</p>
                 </div>
               </>}
             </div>
