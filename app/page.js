@@ -54,6 +54,8 @@ const ACCEPTED_IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp", "
 
 export default function Home() {
   const [chats, setChats] = useState([]);
+  const [projects, setProjects] = useState([]);
+  const [projectFilter, setProjectFilter] = useState(null);
   const [activeId, setActiveId] = useState(null);
   const [input, setInput] = useState("");
   const [model, setModel] = useState("openrouter/free");
@@ -81,6 +83,7 @@ export default function Home() {
   const [chatSyncStatus, setChatSyncStatus] = useState("");
   const [chatsLoaded, setChatsLoaded] = useState(false);
   const localChatsRef = useRef([]);
+  const localProjectsRef = useRef([]);
   const [memoryOpen, setMemoryOpen] = useState(false);
   const [memoryText, setMemoryText] = useState("");
   const [instructionsOpen, setInstructionsOpen] = useState(false);
@@ -113,6 +116,18 @@ export default function Home() {
       localStorage.removeItem("katfish-chats");
     }
     localChatsRef.current = saved;
+    let savedProjects = [];
+    try {
+      const storedProjects = JSON.parse(localStorage.getItem("katfish-projects") || "[]");
+      if (Array.isArray(storedProjects)) savedProjects = storedProjects
+        .filter((project) => project && typeof project.id === "string" && typeof project.name === "string")
+        .map((project) => ({ id: project.id.slice(0, 80), name: project.name.trim().slice(0, 60) }))
+        .filter((project) => project.id && project.name);
+    } catch {
+      localStorage.removeItem("katfish-projects");
+    }
+    localProjectsRef.current = savedProjects;
+    setProjects(savedProjects);
     try {
       setCustomInstructions(localStorage.getItem("katfish-custom-instructions") || "");
     } catch {}
@@ -292,6 +307,7 @@ export default function Home() {
       id: String(chat.id),
       title: String(chat.title || "New chat").slice(0, 120),
       messages: Array.isArray(chat.messages) ? chat.messages : [],
+      project_id: typeof chat.projectId === "string" ? chat.projectId : null,
     }, { onConflict: "user_id,id" });
   }, [supabaseClient, authUser?.id]);
 
@@ -303,12 +319,22 @@ export default function Home() {
   }, [chats, authUser, chatsLoaded]);
 
   useEffect(() => {
+    if (authUser || !chatsLoaded) return;
+    localProjectsRef.current = projects;
+    try { localStorage.setItem("katfish-projects", JSON.stringify(projects)); } catch {}
+  }, [projects, authUser, chatsLoaded]);
+
+  useEffect(() => {
     if (!authReady || !chatsLoaded) return;
     if (!authUser || !supabaseClient) {
       setCloudChatsOwnerId(null);
       setCloudChatsReady(true);
       setChatSyncStatus("");
-      if (!authUser) setChats(localChatsRef.current);
+      if (!authUser) {
+        setChats(localChatsRef.current);
+        setProjects(localProjectsRef.current);
+        setProjectFilter(null);
+      }
       return;
     }
 
@@ -317,9 +343,38 @@ export default function Home() {
     setCloudLoadFailed(false);
     setChatSyncStatus("Loading your saved chats…");
     const loadCloudChats = async () => {
+      const { data: projectRows, error: projectLoadError } = await supabaseClient
+        .from("katfish_projects")
+        .select("id,name")
+        .order("name", { ascending: true });
+      if (cancelled) return;
+      if (projectLoadError) {
+        setCloudChatsOwnerId(null);
+        setCloudLoadFailed(true);
+        setChatSyncStatus(`Could not load projects: ${projectLoadError.message}`);
+        setCloudChatsReady(true);
+        setChats([]);
+        return;
+      }
+      let cloudProjects = (projectRows || []).map((project) => ({ id: project.id, name: project.name }));
+      const localProjects = localProjectsRef.current;
+      if (localProjects.length && window.confirm(`Import ${localProjects.length} project${localProjects.length === 1 ? "" : "s"} saved on this device into ${authUser.email || "your account"}?`)) {
+        const projectUpsert = await supabaseClient.from("katfish_projects").upsert(
+          localProjects.map((project) => ({ user_id: authUser.id, id: project.id, name: String(project.name || "Project").trim().slice(0, 60) })),
+          { onConflict: "user_id,id" },
+        );
+        if (!projectUpsert.error) {
+          const mergedProjects = new Map(cloudProjects.map((project) => [project.id, project]));
+          localProjects.forEach((project) => mergedProjects.set(project.id, { id: project.id, name: project.name }));
+          cloudProjects = Array.from(mergedProjects.values()).sort((a, b) => a.name.localeCompare(b.name));
+        } else {
+          setChatSyncStatus(`Could not import local projects: ${projectUpsert.error.message}`);
+        }
+      }
+      setProjects(cloudProjects);
       const { data, error: loadError } = await supabaseClient
         .from("katfish_chats")
-        .select("id,title,messages,updated_at")
+        .select("id,title,messages,updated_at,project_id")
         .order("updated_at", { ascending: false });
       if (cancelled) return;
       if (loadError) {
@@ -338,6 +393,7 @@ export default function Home() {
         title: chat.title || "New chat",
         messages: Array.isArray(chat.messages) ? chat.messages : [],
         updatedAt: chat.updated_at,
+        projectId: chat.project_id || null,
       }));
       setChats(cloudChats);
       setChatSyncStatus("Your chats are synced.");
@@ -345,7 +401,10 @@ export default function Home() {
       const localChats = localChatsRef.current;
       if (localChats.length && window.confirm(`Import ${localChats.length} chat${localChats.length === 1 ? "" : "s"} saved on this device into ${authUser.email || "your account"}? They will then be available on your other signed-in devices.`)) {
         const cloudIds = new Set(cloudChats.map((chat) => String(chat.id)));
-        const toImport = localChats.filter((chat) => !cloudIds.has(String(chat.id)));
+        const cloudProjectIds = new Set(cloudProjects.map((project) => project.id));
+        const toImport = localChats
+          .filter((chat) => !cloudIds.has(String(chat.id)))
+          .map((chat) => ({ ...chat, projectId: cloudProjectIds.has(chat.projectId) ? chat.projectId : null }));
         const results = await Promise.all(toImport.map((chat) => saveCloudChat(chat, authUser.id)));
         if (cancelled) return;
         const failed = results.some((result) => result.error);
@@ -377,6 +436,7 @@ export default function Home() {
     return () => { active = false; clearTimeout(timer); };
   }, [chats, authUser?.id, supabaseClient, cloudChatsReady, cloudLoadFailed, cloudChatsOwnerId, chatsLoaded, saveCloudChat]);
 
+  const visibleChats = projectFilter ? chats.filter((chat) => chat.projectId === projectFilter) : chats;
   const activeChat = chats.find((chat) => chat.id === activeId);
   const messages = activeChat?.messages || [];
 
@@ -436,6 +496,7 @@ export default function Home() {
       id: chatId,
       title: previous?.title || shortTitle(prompt),
       updatedAt: Date.now(),
+      projectId: previous?.projectId || projectFilter || null,
       messages: [...nextMessages, assistantMessage],
     };
 
@@ -516,7 +577,7 @@ export default function Home() {
       setIsStreaming(false);
       abortRef.current = null;
     }
-  }, [activeId, attachments, chats, customInstructions, input, isStreaming, model, supabaseClient, webSearch]);
+  }, [activeId, attachments, chats, customInstructions, input, isStreaming, model, projectFilter, supabaseClient, webSearch]);
 
   function toggleVoiceInput() {
     if (recognitionRef.current) {
@@ -669,8 +730,63 @@ export default function Home() {
   function selectChat(id) {
     if (isStreaming) return;
     setActiveId(id);
+    setProjectFilter(chats.find((chat) => chat.id === id)?.projectId || null);
     setError("");
     setSidebarOpen(false);
+  }
+
+  function showProject(projectId) {
+    const nextProjectId = projectId || null;
+    setProjectFilter(nextProjectId);
+    const currentChat = chats.find((chat) => chat.id === activeId);
+    if (nextProjectId && currentChat?.projectId !== nextProjectId) setActiveId(null);
+  }
+
+  async function createProject() {
+    if (projects.length >= 20) {
+      setChatSyncStatus("You can create up to 20 projects.");
+      return;
+    }
+    const name = window.prompt("Name your project (up to 60 characters):")?.trim().slice(0, 60);
+    if (!name) return;
+    const id = window.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    const project = { id, name };
+    if (authUser && supabaseClient) {
+      const { error: projectError } = await supabaseClient.from("katfish_projects").insert({ user_id: authUser.id, id, name });
+      if (projectError) {
+        setChatSyncStatus(`Could not create project: ${projectError.message}`);
+        return;
+      }
+    }
+    setProjects((current) => [...current, project].sort((a, b) => a.name.localeCompare(b.name)));
+    setProjectFilter(id);
+    setActiveId(null);
+    setChatSyncStatus(authUser ? "Project saved to your account." : "Project saved on this device.");
+  }
+
+  async function deleteProject(projectId) {
+    const project = projects.find((item) => item.id === projectId);
+    if (!project || !window.confirm(`Delete the project “${project.name}”? Its chats will stay in All chats.`)) return;
+    if (authUser && supabaseClient) {
+      const { error: projectError } = await supabaseClient.from("katfish_projects").delete()
+        .eq("user_id", authUser.id).eq("id", projectId);
+      if (projectError) {
+        setChatSyncStatus(`Could not delete project: ${projectError.message}`);
+        return;
+      }
+    }
+    setProjects((current) => current.filter((item) => item.id !== projectId));
+    setChats((current) => current.map((chat) => chat.projectId === projectId ? { ...chat, projectId: null } : chat));
+    if (projectFilter === projectId) setProjectFilter(null);
+    setChatSyncStatus("Project deleted. Its chats are still available in All chats.");
+  }
+
+  function assignChatToProject(projectId) {
+    if (!activeId) return;
+    const normalized = projectId || null;
+    setChats((current) => current.map((chat) => chat.id === activeId ? { ...chat, projectId: normalized, updatedAt: Date.now() } : chat));
+    setProjectFilter(normalized);
+    setChatSyncStatus(authUser ? "Chat moved to project." : "Chat moved to project on this device.");
   }
 
   async function deleteChat(event, id) {
@@ -769,9 +885,14 @@ export default function Home() {
         <button className="new-chat-button" onClick={startNewChat}>
           <Icon name="plus" size={17} /><span>New chat</span><kbd>⌘ K</kbd>
         </button>
-        <div className="sidebar-label">YOUR CHATS <span>{chats.length}</span></div>
+        <div className="sidebar-label project-heading">PROJECTS <button type="button" className="new-project-button" onClick={createProject} aria-label="Create project" title="Create project"><Icon name="plus" size={14}/></button></div>
+        <div className="project-list">
+          <div className="project-nav-row"><button className={`project-nav ${projectFilter === null ? "project-nav-active" : ""}`} onClick={() => showProject(null)}><span className="project-symbol">▦</span><span>All chats</span></button></div>
+          {projects.map((project) => <div className="project-nav-row" key={project.id}><button className={`project-nav ${projectFilter === project.id ? "project-nav-active" : ""}`} onClick={() => showProject(project.id)}><span className="project-symbol">▸</span><span className="project-nav-name">{project.name}</span><small>{chats.filter((chat) => chat.projectId === project.id).length}</small></button><button className="project-delete" aria-label={`Delete ${project.name}`} title={`Delete ${project.name}`} onClick={() => deleteProject(project.id)}><Icon name="trash" size={13}/></button></div>)}
+        </div>
+        <div className="sidebar-label">{projectFilter ? projects.find((project) => project.id === projectFilter)?.name : "YOUR CHATS"} <span>{visibleChats.length}</span></div>
         <div className="chat-list">
-          {chats.length === 0 ? <p className="empty-history">Your conversations will show up here.</p> : chats.map((chat) => (
+          {visibleChats.length === 0 ? <p className="empty-history">{projectFilter ? "No chats in this project yet." : "Your conversations will show up here."}</p> : visibleChats.map((chat) => (
             <button key={chat.id} className={`history-item ${activeId === chat.id ? "history-active" : ""}`} onClick={() => selectChat(chat.id)}>
               <Icon name="chat" size={16} /><span className="history-title">{chat.title}</span>
               <span className="history-actions"><span className="history-dot" /><span className="delete-chat" role="button" aria-label={`Delete ${chat.title}`} onClick={(event) => deleteChat(event, chat.id)}><Icon name="trash" size={14} /></span></span>
@@ -779,7 +900,7 @@ export default function Home() {
           ))}
         </div>
         <div className="sidebar-bottom">
-          {authUser && chatSyncStatus && <p className="chat-sync-status" role="status">{chatSyncStatus}</p>}
+          {chatSyncStatus && <p className="chat-sync-status" role="status">{chatSyncStatus}</p>}
           <div className="connection-pill"><span className="connection-dot" /><span>Free OpenRouter · Groq free tier</span></div>
           <div className="user-card">
             <div className="avatar">{authUser?.email?.[0]?.toUpperCase() || "K"}</div>
@@ -838,7 +959,7 @@ export default function Home() {
             </div>
           ) : (
             <div className="message-list">
-              <div className="conversation-heading"><div><span className="conversation-label">YOUR CONVERSATION</span><h2>{activeChat?.title || "New chat"}</h2></div><span className="model-caption"><span className="connection-dot" /> {displayModel}</span></div>
+              <div className="conversation-heading"><div><span className="conversation-label">{activeChat?.projectId ? projects.find((project) => project.id === activeChat.projectId)?.name || "PROJECT" : "YOUR CONVERSATION"}</span><h2>{activeChat?.title || "New chat"}</h2></div><div className="conversation-heading-actions">{activeChat && <select className="chat-project-select" aria-label="Move chat to project" value={activeChat.projectId || ""} onChange={(event) => assignChatToProject(event.target.value)}><option value="">No project</option>{projects.map((project) => <option value={project.id} key={project.id}>{project.name}</option>)}</select>}<span className="model-caption"><span className="connection-dot" /> {displayModel}</span></div></div>
               {messages.map((message, index) => <article className={`message-row ${message.role === "user" ? "user-row" : "assistant-row"}`} key={`${activeId}-${index}`}>
                 {message.role === "assistant" && <div className="message-avatar"><Icon name="spark" size={17} /></div>}
                 <div className="message-content"><span className="message-author">{message.role === "user" ? "You" : "Katfish"}{message.webSearch && <span className="searched-badge">· Web search</span>}</span><div className={`message-text ${message.role === "assistant" ? "assistant-markdown" : ""}`}>{message.content ? message.role === "assistant" ? <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ a: ({ children, href }) => <a href={href} target="_blank" rel="noreferrer">{children}</a>, img: ({ alt }) => <span className="markdown-image-alt">[Image: {alt || "external image"}]</span> }}>{message.content}</ReactMarkdown> : message.content : isStreaming && index === messages.length - 1 ? <span className="typing-dots"><i/><i/><i/></span> : ""}</div>{message.role === "assistant" && message.content && <button type="button" className={`speak-button ${speakingMessageId === `${activeId}-${index}` ? "speak-button-active" : ""}`} onClick={() => toggleReadAloud(`${activeId}-${index}`, message.content)} aria-label={speakingMessageId === `${activeId}-${index}` ? "Stop spoken reply" : "Read reply aloud"}><Icon name="volume" size={14}/><span>{speakingMessageId === `${activeId}-${index}` ? "Stop" : "Read aloud"}</span></button>}{message.role === "assistant" && message.sources?.length > 0 && <div className="source-list"><span className="source-list-label">SOURCES</span>{message.sources.map((source, sourceIndex) => <a className="source-card" key={`${source.url}-${sourceIndex}`} href={source.url} target="_blank" rel="noreferrer"><span className="source-number">{sourceIndex + 1}</span><span className="source-info"><strong>{source.title}</strong><small>{source.url.replace(/^https?:\/\//, "").split("/")[0]}</small></span><Icon name="arrow" size={13} /></a>)}</div>}</div>
