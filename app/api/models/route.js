@@ -1,8 +1,14 @@
 import { NextResponse } from "next/server";
+import { getFreeTextModels } from "../../../lib/openrouter.js";
+
+export const runtime = "nodejs";
 
 export async function GET() {
-  // Keep the app on this open-weight model so it won't silently route to a paid model.
+  const freeModels = await getFreeTextModels();
   return NextResponse.json({
-    models: [{ id: "openai/gpt-oss-20b", name: "GPT-OSS 20B · free-tier model" }],
+    models: [
+      { id: "openrouter/free", name: "Free Model Router · auto-pick" },
+      ...freeModels,
+    ],
   });
 }

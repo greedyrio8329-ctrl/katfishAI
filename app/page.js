@@ -34,7 +34,7 @@ export default function Home() {
   const [chats, setChats] = useState([]);
   const [activeId, setActiveId] = useState(null);
   const [input, setInput] = useState("");
-  const [model, setModel] = useState("openai/gpt-oss-20b");
+  const [model, setModel] = useState("openrouter/free");
   const [models, setModels] = useState([]);
   const [isStreaming, setIsStreaming] = useState(false);
   const [error, setError] = useState("");
@@ -175,7 +175,7 @@ export default function Home() {
     if (activeId === id) setActiveId(null);
   }
 
-  const displayModel = models.find((item) => item.id === model)?.name || "GPT-OSS 20B · free tier";
+  const displayModel = models.find((item) => item.id === model)?.name || "Free Model Router";
 
   return (
     <main className="app-shell">
@@ -199,7 +199,7 @@ export default function Home() {
           ))}
         </div>
         <div className="sidebar-bottom">
-          <div className="connection-pill"><span className="connection-dot" /><span>Open weights · Groq</span></div>
+          <div className="connection-pill"><span className="connection-dot" /><span>Free models · OpenRouter</span></div>
           <div className="user-card"><div className="avatar">K</div><div className="user-meta"><strong>Your space</strong><span>Personal assistant</span></div><span className="user-menu">···</span></div>
         </div>
       </aside>
@@ -217,8 +217,8 @@ export default function Home() {
                 <button className="click-away" aria-label="Close model menu" onClick={() => setModelsOpen(false)} />
                 <div className="model-menu">
                   <p className="model-menu-label">CHOOSE A MODEL</p>
-                  {models.map((item) => <button key={item.id} className={`model-option ${model === item.id ? "model-selected" : ""}`} onClick={() => { setModel(item.id); setModelsOpen(false); }}><span>{item.name}</span><small>Open-weight model · Groq free tier</small></button>)}
-                  {!models.length && <p className="models-hint">Add your API key to load your available models.</p>}
+                  {models.map((item) => <button key={item.id} className={`model-option ${model === item.id ? "model-selected" : ""}`} onClick={() => { setModel(item.id); setModelsOpen(false); }}><span>{item.name}</span><small>{item.id === "openrouter/free" ? "Automatically picks from free models only" : "Free variant · no paid fallback"}</small></button>)}
+                  {!models.length && <p className="models-hint">Free model catalog is unavailable right now. The free router can still be selected.</p>}
                 </div>
               </>}
             </div>
@@ -260,7 +260,7 @@ export default function Home() {
               {isStreaming ? <button type="button" className="send-button stop-button" onClick={() => abortRef.current?.abort()} aria-label="Stop generating"><span className="stop-square" /></button> : <button type="submit" className="send-button" disabled={!input.trim()} aria-label="Send message"><Icon name="send" size={17} /></button>}
             </div>
           </form>
-          <p className="disclaimer">Katfish can make mistakes. Check important information. <span>·</span> API usage may incur charges.</p>
+          <p className="disclaimer">Katfish can make mistakes. Check important information. <span>·</span> Free-model limits and availability can vary.</p>
         </div>
       </section>
     </main>
