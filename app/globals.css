@@ -333,3 +333,6 @@ button { color: inherit; }
 .all-mind-model-card.status-canceled { border-color: #435064; background: #18202dbb; }
 .status-canceled .all-mind-model-indicator { background: #9aa7b8; }
 .synthesis-canceled { background: #9aa7b8; }
+.all-mind-stage-summary { display: flex; flex-wrap: wrap; gap: 6px; margin: -4px 0 12px; }
+.all-mind-stage-summary span { padding: 4px 7px; border: 1px solid #2c394b; border-radius: 6px; color: #9eb0c4; background: #111b28; font-size: 8px; }
+@media (max-width: 640px) { .all-mind-stage-summary { gap: 5px; }.all-mind-stage-summary span { padding: 4px 6px; font-size: 7px; } }
