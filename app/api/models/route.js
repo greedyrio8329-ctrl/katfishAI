@@ -6,8 +6,8 @@ export const runtime = "nodejs";
 
 export async function GET() {
   const [freeModels, groqModels] = await Promise.all([
-    getFreeTextModels(),
-    getGroqFreeModels(),
+    process.env.OPENROUTER_API_KEY ? getFreeTextModels() : Promise.resolve([]),
+    process.env.GROQ_API_KEY ? getGroqFreeModels() : Promise.resolve([]),
   ]);
   return NextResponse.json({
     models: [

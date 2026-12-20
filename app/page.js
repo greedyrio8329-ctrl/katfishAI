@@ -57,6 +57,14 @@ function normalizeChat(chat) {
     if (!message || !["user", "assistant"].includes(message.role) || typeof message.content !== "string") return [];
     const normalized = { role: message.role, content: message.content };
     if (message.webSearch === true) normalized.webSearch = true;
+    if (message.allMind === true) {
+      normalized.allMind = true;
+      for (const field of ["participatingModels", "failedModels"]) {
+        if (Array.isArray(message[field])) normalized[field] = message[field]
+          .filter((item) => item && typeof item.id === "string" && typeof item.name === "string")
+          .map((item) => ({ id: item.id.slice(0, 200), name: item.name.slice(0, 240), provider: typeof item.provider === "string" ? item.provider.slice(0, 80) : "" }));
+      }
+    }
     if (Array.isArray(message.attachments)) {
       normalized.attachments = message.attachments
         .filter((attachment) => attachment && typeof attachment.name === "string")
@@ -104,6 +112,8 @@ export default function Home() {
   const [activeId, setActiveId] = useState(null);
   const [input, setInput] = useState("");
   const [model, setModel] = useState("openrouter/free");
+  const [chatMode, setChatMode] = useState("standard");
+  const [allMindProgress, setAllMindProgress] = useState(null);
   const [models, setModels] = useState([]);
   const [modelQuery, setModelQuery] = useState("");
   const [isPreparing, setIsPreparing] = useState(false);
@@ -550,6 +560,7 @@ export default function Home() {
     setActiveId(null);
     setInput("");
     setError("");
+    setAllMindProgress(null);
     setSidebarOpen(false);
     textareaRef.current?.focus();
   }, [isPreparing, isStreaming]);
@@ -570,6 +581,10 @@ export default function Home() {
     const typedPrompt = text.trim();
     const prompt = typedPrompt || (selectedAttachments.length ? "Please describe the attached image(s)." : "");
     if ((!prompt && !selectedAttachments.length) || isStreaming || requestLockRef.current) return;
+    if (chatMode === "all-mind" && selectedAttachments.length) {
+      setError("ALL-MIND accepts text questions only. Remove the image attachment or switch to standard chat.");
+      return;
+    }
     if (prompt.length > 20000) {
       setError("Messages must be 20,000 characters or fewer.");
       return;
@@ -596,6 +611,7 @@ export default function Home() {
     }
 
     setError("");
+    setAllMindProgress(chatMode === "all-mind" ? { models: [], statuses: {}, synthesis: { status: "discovering" }, participating: [], failed: [] } : null);
     if (window.speechSynthesis?.speaking) {
       window.speechSynthesis.cancel();
       speechUtteranceRef.current = null;
@@ -660,7 +676,7 @@ export default function Home() {
       const response = await fetch("/api/chat", {
         method: "POST",
         headers,
-        body: JSON.stringify({ model, messages: requestMessages, webSearch, attachments: imagePayload, customInstructions }),
+        body: JSON.stringify({ model, messages: requestMessages, webSearch, attachments: imagePayload, customInstructions, mode: chatMode }),
         signal: controller.signal,
       });
       if (!response.ok) {
@@ -689,6 +705,30 @@ export default function Home() {
               updateSources(event.katfish_sources);
               continue;
             }
+            if (event.katfish_all_mind) {
+              const progressEvent = event.katfish_all_mind;
+              if (progressEvent.type === "error") {
+                setAllMindProgress((current) => current ? { ...current, synthesis: { status: "failed", detail: progressEvent.message || "No synthesis available." } } : current);
+                throw new Error(progressEvent.message || "ALL-MIND failed.");
+              }
+              if (progressEvent.type === "start") {
+                setAllMindProgress({ models: progressEvent.models || [], statuses: Object.fromEntries((progressEvent.models || []).map((item) => [item.id, { status: "waiting", name: item.name, provider: item.provider }])), synthesis: { status: "waiting" }, participating: [], failed: [] });
+              } else if (progressEvent.type === "model_status") {
+                setAllMindProgress((current) => current ? { ...current, statuses: { ...current.statuses, [progressEvent.id]: { status: progressEvent.status, detail: progressEvent.detail, name: progressEvent.name, provider: progressEvent.provider } } } : current);
+              } else if (progressEvent.type === "synthesis_status") {
+                setAllMindProgress((current) => current ? { ...current, synthesis: { status: progressEvent.status, model: progressEvent.model, detail: progressEvent.detail } } : current);
+              } else if (progressEvent.type === "sources" && Array.isArray(progressEvent.sources)) {
+                updateSources(progressEvent.sources);
+              } else if (progressEvent.type === "result_meta") {
+                const participatingModels = Array.isArray(progressEvent.participating) ? progressEvent.participating : [];
+                const failedModels = Array.isArray(progressEvent.failed) ? progressEvent.failed : [];
+                setAllMindProgress((current) => current ? { ...current, participating: participatingModels, failed: failedModels, complete: true } : current);
+                setChats((current) => current.map((chat) => chat.id === chatId
+                  ? { ...chat, messages: chat.messages.map((message, index) => index === chat.messages.length - 1 ? { ...message, allMind: true, participatingModels, failedModels } : message) }
+                  : chat));
+              }
+              continue;
+            }
             const delta = event.choices?.[0]?.delta?.content;
             if (typeof delta === "string") updateAnswer(answer + delta);
           } catch (parseError) {
@@ -701,6 +741,13 @@ export default function Home() {
     } catch (requestError) {
       if (requestError?.name !== "AbortError") {
         setError(requestError?.msg || requestError?.message || "Something went wrong. Please try again.");
+        if (chatMode === "all-mind") setAllMindProgress((current) => current ? { ...current, synthesis: { status: "failed", detail: requestError?.message || "The ALL-MIND request failed." } } : current);
+      } else if (chatMode === "all-mind") {
+        setAllMindProgress((current) => current ? {
+          ...current,
+          statuses: Object.fromEntries(Object.entries(current.statuses).map(([id, detail]) => [id, ["pass1", "pass1_complete"].includes(detail.status) ? { ...detail, status: "canceled", detail: "Stopped by you" } : detail])),
+          synthesis: ["running", "waiting", "discovering"].includes(current.synthesis.status) ? { ...current.synthesis, status: "canceled", detail: "Stopped by you" } : current.synthesis,
+        } : current);
       }
       setChats((current) => current.map((chat) => chat.id === chatId
         ? { ...chat, messages: chat.messages.at(-1)?.content ? chat.messages : chat.messages.slice(0, -1) }
@@ -711,7 +758,7 @@ export default function Home() {
       setIsStreaming(false);
       abortRef.current = null;
     }
-  }, [activeId, attachments, chats, customInstructions, input, isStreaming, model, projectFilter, supabaseClient, webSearch]);
+  }, [activeId, attachments, chats, customInstructions, input, isStreaming, chatMode, model, projectFilter, supabaseClient, webSearch]);
 
   function toggleVoiceInput() {
     if (recognitionRef.current) {
@@ -870,6 +917,7 @@ export default function Home() {
   function selectChat(id) {
     if (isStreaming || isPreparing) return;
     setActiveId(id);
+    setAllMindProgress(null);
     setProjectFilter(chats.find((chat) => chat.id === id)?.projectId || null);
     setError("");
     setSidebarOpen(false);
@@ -998,9 +1046,9 @@ export default function Home() {
   }
 
   const displayModel = models.find((item) => item.id === model)?.name || "Free Model Router";
-  const canAttachImages = model === "openrouter/free"
+  const canAttachImages = chatMode !== "all-mind" && (model === "openrouter/free"
     ? models.some((item) => item.supportsImages)
-    : models.some((item) => item.id === model && item.provider === "openrouter" && item.supportsImages);
+    : models.some((item) => item.id === model && item.provider === "openrouter" && item.supportsImages));
   const query = modelQuery.trim().toLowerCase();
   const visibleModels = models.filter((item) => `${item.name} ${item.id}`.toLowerCase().includes(query));
   const visibleOpenRouterModels = visibleModels.filter((item) => item.provider !== "groq");
@@ -1008,7 +1056,7 @@ export default function Home() {
   const freeModelCount = models.filter((item) => item.provider !== "groq" && item.id !== "openrouter/free").length;
 
   return (
-    <main className="app-shell">
+    <main className={`app-shell ${chatMode === "all-mind" ? "app-shell-allmind" : ""}`}>
       {authOpen && <div className="modal-backdrop" onClick={() => setAuthOpen(false)}>
         <section className="feature-modal" role="dialog" aria-modal="true" aria-labelledby="auth-modal-title" onClick={(event) => event.stopPropagation()}>
           <button className="icon-button modal-close" aria-label="Close" onClick={() => setAuthOpen(false)}><Icon name="close" /></button>
@@ -1119,6 +1167,10 @@ export default function Home() {
           <div className="top-context"><span className="context-dot" /> Your all-in-one assistant</div>
           <div className="top-actions">
             <button className="instructions-button" type="button" onClick={() => { setInstructionsStatus(""); setInstructionsOpen(true); }} aria-label="Open custom instructions" title="Custom instructions"><Icon name="settings" size={15}/><span>Instructions</span></button>
+            <div className="mode-switch" role="group" aria-label="Chat mode">
+              <button type="button" className={`mode-option ${chatMode === "standard" ? "mode-option-active" : ""}`} onClick={() => { setChatMode("standard"); setAllMindProgress(null); }} disabled={isPreparing || isStreaming}>Chat</button>
+              <button type="button" className={`mode-option mode-option-allmind ${chatMode === "all-mind" ? "mode-option-active" : ""}`} onClick={() => setChatMode("all-mind")} disabled={isPreparing || isStreaming} title={`Consult all ${models.filter((item) => item.id !== "openrouter/free").length} listed model options; two calls per model plus synthesis, free-tier limits apply`}>ALL-MIND <span>{models.filter((item) => item.id !== "openrouter/free").length}</span></button>
+            </div>
             <div className="model-wrap">
               <button className="model-button" onClick={() => setModelsOpen((open) => !open)} aria-expanded={modelsOpen}>
                 <span className="model-spark"><Icon name="spark" size={14} /></span><span className="model-name">{displayModel}</span><Icon name="down" size={14} />
@@ -1160,9 +1212,20 @@ export default function Home() {
           ) : (
             <div className="message-list">
               <div className="conversation-heading"><div><span className="conversation-label">{activeChat?.projectId ? projects.find((project) => project.id === activeChat.projectId)?.name || "PROJECT" : "YOUR CONVERSATION"}</span><h2>{activeChat?.title || "New chat"}</h2></div><div className="conversation-heading-actions">{activeChat && <><button type="button" className="export-chat-button" onClick={exportActiveChat} disabled={isPreparing || isStreaming} aria-label="Export chat as Markdown" title="Download this conversation as a Markdown file"><Icon name="download" size={14}/><span>Export</span></button><select className="chat-project-select" aria-label="Move chat to project" disabled={isPreparing || isStreaming} value={activeChat.projectId || ""} onChange={(event) => assignChatToProject(event.target.value)}><option value="">No project</option>{projects.map((project) => <option value={project.id} key={project.id}>{project.name}</option>)}</select></>}<span className="model-caption"><span className="connection-dot" /> {displayModel}</span></div></div>
+              {allMindProgress && chatMode === "all-mind" && <section className="all-mind-dashboard" aria-live="polite" aria-label="ALL-MIND model progress">
+                <div className="all-mind-dashboard-head"><div><span className="all-mind-kicker">MULTI-MODEL REASONING</span><h3>ALL-MIND <span className="all-mind-live-dot" /></h3></div><span className="all-mind-count">{allMindProgress.models.length ? `${Object.values(allMindProgress.statuses).filter((item) => item.status === "complete").length} / ${allMindProgress.models.length} chains complete` : "Discovering configured models…"}</span></div>
+                {allMindProgress.models.length > 0 && <div className="all-mind-model-grid">{allMindProgress.models.map((item) => {
+                  const detail = allMindProgress.statuses[item.id] || { status: "waiting" };
+                  const labels = { waiting: "Waiting", pass1: "Independent pass", pass1_complete: "Pass one done", complete: "Critique + revision done", failed: "Incomplete", canceled: "Stopped" };
+                  return <div className={`all-mind-model-card status-${detail.status}`} key={item.id}><span className="all-mind-model-indicator"/><span className="all-mind-model-copy"><strong>{item.name}</strong><small>{item.provider} · {labels[detail.status] || detail.status}{detail.detail ? ` · ${detail.detail}` : ""}</small></span></div>;
+                })}</div>}
+                <div className="all-mind-synthesis"><span className={`synthesis-indicator synthesis-${allMindProgress.synthesis.status}`} />Synthesis: {allMindProgress.synthesis.status === "complete" ? `complete${allMindProgress.synthesis.model ? ` · ${allMindProgress.synthesis.model}` : ""}` : allMindProgress.synthesis.status === "running" ? `running${allMindProgress.synthesis.model ? ` · ${allMindProgress.synthesis.model}` : ""}` : allMindProgress.synthesis.status === "failed" ? `failed · ${allMindProgress.synthesis.detail || ""}` : allMindProgress.synthesis.status}</div>
+                {allMindProgress.failed.length > 0 && <p className="all-mind-disclosure">Incomplete participation: {allMindProgress.failed.map((item) => item.name).join(", ")}</p>}
+                <p className="all-mind-footnote">Only configured live free-tier models are contacted. Search is optional and adds external sources; without it, peer critique is not independent fact verification. Provider limits can cause failures; the selected model only prefers the synthesis coordinator.</p>
+              </section>}
               {messages.map((message, index) => <article className={`message-row ${message.role === "user" ? "user-row" : "assistant-row"}`} key={`${activeId}-${index}`}>
                 {message.role === "assistant" && <div className="message-avatar"><Icon name="spark" size={17} /></div>}
-                <div className="message-content"><span className="message-author">{message.role === "user" ? "You" : "Katfish"}{message.webSearch && <span className="searched-badge">· Web search</span>}</span><div className={`message-text ${message.role === "assistant" ? "assistant-markdown" : ""}`}>{message.content ? message.role === "assistant" ? <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ a: ({ children, href }) => <a href={href} target="_blank" rel="noreferrer">{children}</a>, img: ({ alt }) => <span className="markdown-image-alt">[Image: {alt || "external image"}]</span> }}>{message.content}</ReactMarkdown> : message.content : isStreaming && index === messages.length - 1 ? <span className="typing-dots"><i/><i/><i/></span> : ""}</div>{message.role === "assistant" && message.content && <button type="button" className={`speak-button ${speakingMessageId === `${activeId}-${index}` ? "speak-button-active" : ""}`} onClick={() => toggleReadAloud(`${activeId}-${index}`, message.content)} aria-label={speakingMessageId === `${activeId}-${index}` ? "Stop spoken reply" : "Read reply aloud"}><Icon name="volume" size={14}/><span>{speakingMessageId === `${activeId}-${index}` ? "Stop" : "Read aloud"}</span></button>}{message.role === "assistant" && message.sources?.length > 0 && <div className="source-list"><span className="source-list-label">SOURCES</span>{message.sources.map((source, sourceIndex) => <a className="source-card" key={`${source.url}-${sourceIndex}`} href={source.url} target="_blank" rel="noreferrer"><span className="source-number">{sourceIndex + 1}</span><span className="source-info"><strong>{source.title}</strong><small>{source.url.replace(/^https?:\/\//, "").split("/")[0]}</small></span><Icon name="arrow" size={13} /></a>)}</div>}</div>
+                <div className="message-content"><span className="message-author">{message.role === "user" ? "You" : "Katfish"}{message.webSearch && <span className="searched-badge">· Web search</span>}</span><div className={`message-text ${message.role === "assistant" ? "assistant-markdown" : ""}`}>{message.content ? message.role === "assistant" ? <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ a: ({ children, href }) => <a href={href} target="_blank" rel="noreferrer">{children}</a>, img: ({ alt }) => <span className="markdown-image-alt">[Image: {alt || "external image"}]</span> }}>{message.content}</ReactMarkdown> : message.content : isStreaming && index === messages.length - 1 ? <span className="typing-dots"><i/><i/><i/></span> : ""}</div>{message.role === "assistant" && message.allMind && <div className="all-mind-message-meta"><strong>ALL-MIND participation</strong><span>{message.participatingModels?.length || 0} completed{message.failedModels?.length ? ` · ${message.failedModels.length} incomplete` : " · no incomplete chains"}</span><div>{(message.participatingModels || []).map((participant) => <small key={participant.id}>{participant.name}</small>)}{(message.failedModels || []).map((participant) => <small className="all-mind-message-failed" key={participant.id}>{participant.name} · incomplete</small>)}</div></div>}{message.role === "assistant" && message.content && <button type="button" className={`speak-button ${speakingMessageId === `${activeId}-${index}` ? "speak-button-active" : ""}`} onClick={() => toggleReadAloud(`${activeId}-${index}`, message.content)} aria-label={speakingMessageId === `${activeId}-${index}` ? "Stop spoken reply" : "Read reply aloud"}><Icon name="volume" size={14}/><span>{speakingMessageId === `${activeId}-${index}` ? "Stop" : "Read aloud"}</span></button>}{message.role === "assistant" && message.sources?.length > 0 && <div className="source-list"><span className="source-list-label">SOURCES</span>{message.sources.map((source, sourceIndex) => <a className="source-card" key={`${source.url}-${sourceIndex}`} href={source.url} target="_blank" rel="noreferrer"><span className="source-number">{sourceIndex + 1}</span><span className="source-info"><strong>{source.title}</strong><small>{source.url.replace(/^https?:\/\//, "").split("/")[0]}</small></span><Icon name="arrow" size={13} /></a>)}</div>}</div>
                 {message.role === "user" && <div className="user-message-avatar">Y</div>}
               </article>)}
               <div ref={endRef} />
@@ -1176,7 +1239,7 @@ export default function Home() {
             <input ref={imageInputRef} className="hidden-file-input" type="file" accept="image/jpeg,image/png,image/webp,image/gif" multiple onChange={onImageFilesSelected} aria-label="Choose images to attach" />
             {attachments.length > 0 && <div className="image-attachment-strip">{attachments.map((attachment) => <div className="image-attachment-chip" key={attachment.id}><img src={attachment.previewUrl} alt=""/><span title={attachment.file.name}>{attachment.file.name}</span><button type="button" onClick={() => removeImageAttachment(attachment.id)} disabled={isPreparing || isStreaming} aria-label={`Remove ${attachment.file.name}`}><Icon name="close" size={13}/></button></div>)}</div>}
             <textarea ref={textareaRef} value={input} onChange={(event) => setInput(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); onSubmit(event); } }} placeholder="Ask anything, or just start typing…" rows={1} maxLength={20000} disabled={isPreparing} aria-label="Message Katfish" />
-            <div className="composer-footer"><div className="composer-tools"><button type="button" className={`voice-toggle ${isListening ? "voice-toggle-active" : ""}`} onClick={toggleVoiceInput} disabled={isPreparing || isStreaming} aria-pressed={isListening} aria-label={isListening ? "Stop voice input" : "Start voice input"} title="Voice input uses your browser’s speech recognition; audio may be processed by your browser provider."><Icon name="mic" size={15}/></button><button type="button" className="image-upload-toggle" onClick={() => imageInputRef.current?.click()} disabled={!canAttachImages || isPreparing || isStreaming} title={canAttachImages ? "Attach up to three images" : "Choose an OpenRouter model marked Vision first"} aria-label="Attach images"><Icon name="paperclip" size={15}/></button><button type="button" className={`search-toggle ${webSearch ? "search-toggle-active" : ""}`} onClick={() => setWebSearch((enabled) => !enabled)} disabled={isPreparing} aria-pressed={webSearch} title={webSearch ? "Turn web search off" : "Search the web for this question"}><Icon name="globe" size={14} /><span>Search</span></button><span className="composer-hint"><span className="hint-spark">✦</span> Curious minds welcome <span className="shortcut-hint">↵ to send · shift + ↵ for a new line</span></span></div>
+            <div className="composer-footer"><div className="composer-tools"><button type="button" className={`voice-toggle ${isListening ? "voice-toggle-active" : ""}`} onClick={toggleVoiceInput} disabled={isPreparing || isStreaming} aria-pressed={isListening} aria-label={isListening ? "Stop voice input" : "Start voice input"} title="Voice input uses your browser’s speech recognition; audio may be processed by your browser provider."><Icon name="mic" size={15}/></button><button type="button" className="image-upload-toggle" onClick={() => imageInputRef.current?.click()} disabled={!canAttachImages || isPreparing || isStreaming} title={chatMode === "all-mind" ? "Images are not yet supported in ALL-MIND" : canAttachImages ? "Attach up to three images" : "Choose an OpenRouter model marked Vision first"} aria-label="Attach images"><Icon name="paperclip" size={15}/></button><button type="button" className={`search-toggle ${webSearch ? "search-toggle-active" : ""}`} onClick={() => setWebSearch((enabled) => !enabled)} disabled={isPreparing} aria-pressed={webSearch} title={webSearch ? "Turn web search off" : "Search the web for this question"}><Icon name="globe" size={14} /><span>Search</span></button><span className="composer-hint"><span className="hint-spark">✦</span> Curious minds welcome <span className="shortcut-hint">↵ to send · shift + ↵ for a new line</span></span></div>
               {isStreaming ? <button type="button" className="send-button stop-button" onClick={() => abortRef.current?.abort()} aria-label="Stop generating"><span className="stop-square" /></button> : <button type="submit" className="send-button" disabled={isPreparing || (!input.trim() && !attachments.length)} aria-label="Send message"><Icon name="send" size={17} /></button>}
             </div>
           </form>
