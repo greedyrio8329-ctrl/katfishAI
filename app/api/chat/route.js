@@ -32,14 +32,17 @@ async function getPersonalMemory(request) {
   return typeof data?.content === "string" ? data.content : "";
 }
 
-async function searchWeb(query) {
+async function searchWeb(query, requestSignal) {
   const apiKey = process.env.TAVILY_API_KEY;
   if (!apiKey) {
     throw new Error("Web search needs TAVILY_API_KEY. Add it to your server environment, then redeploy.");
   }
 
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 12_000);
+  const abortWithRequest = () => controller.abort(requestSignal?.reason);
+  if (requestSignal?.aborted) abortWithRequest();
+  else requestSignal?.addEventListener("abort", abortWithRequest, { once: true });
+  const timeout = setTimeout(() => controller.abort(new Error("Search timed out.")), 12_000);
   try {
     const response = await fetch("https://api.tavily.com/search", {
       method: "POST",
@@ -80,6 +83,7 @@ async function searchWeb(query) {
     return sources;
   } finally {
     clearTimeout(timeout);
+    requestSignal?.removeEventListener("abort", abortWithRequest);
   }
 }
 
@@ -230,7 +234,7 @@ export async function POST(request) {
       return NextResponse.json({ error: "Ask a question before searching the web." }, { status: 400 });
     }
     try {
-      sources = await searchWeb(latestUserMessage.content.trim());
+      sources = await searchWeb(latestUserMessage.content.trim(), request.signal);
     } catch (error) {
       return NextResponse.json({ error: error?.name === "AbortError" ? "Web search timed out. Please try again." : error.message || "Web search failed. Please try again." }, { status: 502 });
     }
@@ -288,6 +292,7 @@ export async function POST(request) {
           "X-Title": "Katfish AI",
         }),
       },
+      signal: request.signal,
       body: JSON.stringify({
         model: requestModel,
         messages: [{ role: "system", content: systemPrompt }, ...providerMessages],

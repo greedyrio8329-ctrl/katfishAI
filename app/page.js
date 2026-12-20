@@ -51,6 +51,47 @@ function readImageAsDataUrl(file) {
   });
 }
 
+function normalizeChat(chat) {
+  if (!chat || (typeof chat.id !== "string" && typeof chat.id !== "number")) return null;
+  const messages = Array.isArray(chat.messages) ? chat.messages.flatMap((message) => {
+    if (!message || !["user", "assistant"].includes(message.role) || typeof message.content !== "string") return [];
+    const normalized = { role: message.role, content: message.content };
+    if (message.webSearch === true) normalized.webSearch = true;
+    if (Array.isArray(message.attachments)) {
+      normalized.attachments = message.attachments
+        .filter((attachment) => attachment && typeof attachment.name === "string")
+        .map((attachment) => ({ name: attachment.name.slice(0, 180), type: typeof attachment.type === "string" ? attachment.type.slice(0, 80) : "" }));
+    }
+    if (Array.isArray(message.sources)) {
+      normalized.sources = message.sources.flatMap((source) => {
+        if (typeof source?.url !== "string" || typeof source?.title !== "string") return [];
+        try {
+          const url = new URL(source.url);
+          return ["http:", "https:"].includes(url.protocol)
+            ? [{ url: url.toString(), title: source.title.slice(0, 300), ...(typeof source.snippet === "string" ? { snippet: source.snippet.slice(0, 1200) } : {}) }]
+            : [];
+        } catch {
+          return [];
+        }
+      });
+    }
+    return [normalized];
+  }) : [];
+  return {
+    id: String(chat.id).slice(0, 80),
+    title: typeof chat.title === "string" ? chat.title.slice(0, 120) : "New chat",
+    messages,
+    updatedAt: chat.updatedAt ?? null,
+    projectId: typeof chat.projectId === "string" ? chat.projectId.slice(0, 80) : null,
+  };
+}
+
+function normalizeChats(value) {
+  if (!Array.isArray(value)) return [];
+  const chats = value.map(normalizeChat).filter(Boolean);
+  return Array.from(new Map(chats.map((chat) => [chat.id, chat])).values());
+}
+
 const MAX_IMAGE_COUNT = 3;
 const MAX_IMAGE_BYTES = 2_000_000;
 const ACCEPTED_IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
@@ -65,6 +106,7 @@ export default function Home() {
   const [model, setModel] = useState("openrouter/free");
   const [models, setModels] = useState([]);
   const [modelQuery, setModelQuery] = useState("");
+  const [isPreparing, setIsPreparing] = useState(false);
   const [isStreaming, setIsStreaming] = useState(false);
   const [webSearch, setWebSearch] = useState(false);
   const [isListening, setIsListening] = useState(false);
@@ -102,6 +144,7 @@ export default function Home() {
   const recognitionRef = useRef(null);
   const speechUtteranceRef = useRef(null);
   const abortRef = useRef(null);
+  const requestLockRef = useRef(false);
   const sessionRef = useRef(null);
 
   useEffect(() => () => {
@@ -114,10 +157,9 @@ export default function Home() {
   useEffect(() => {
     let saved = [];
     try {
-      const stored = JSON.parse(localStorage.getItem("katfish-chats") || "[]");
-      if (Array.isArray(stored)) saved = stored;
+      saved = normalizeChats(JSON.parse(localStorage.getItem("katfish-chats") || "[]"));
     } catch {
-      localStorage.removeItem("katfish-chats");
+      try { localStorage.removeItem("katfish-chats"); } catch {}
     }
     localChatsRef.current = saved;
     let savedProjects = [];
@@ -128,7 +170,7 @@ export default function Home() {
         .map((project) => ({ id: project.id.slice(0, 80), name: project.name.trim().slice(0, 60) }))
         .filter((project) => project.id && project.name);
     } catch {
-      localStorage.removeItem("katfish-projects");
+      try { localStorage.removeItem("katfish-projects"); } catch {}
     }
     localProjectsRef.current = savedProjects;
     setProjects(savedProjects);
@@ -235,16 +277,21 @@ export default function Home() {
   }
 
   async function signOut() {
-    if (!supabaseClient) return;
+    if (!supabaseClient || authBusy) return;
     setAuthBusy(true);
-    const { error: signOutError } = await supabaseClient.auth.signOut();
-    if (signOutError) setAuthMessage(signOutError.message);
-    else {
-      setAuthOpen(false);
-      setMemoryOpen(false);
-      setAuthMessage("");
+    try {
+      const { error: signOutError } = await supabaseClient.auth.signOut();
+      if (signOutError) setAuthMessage(signOutError.message);
+      else {
+        setAuthOpen(false);
+        setMemoryOpen(false);
+        setAuthMessage("");
+      }
+    } catch (signOutError) {
+      setAuthMessage(signOutError?.message || "Could not sign out. Check your connection and try again.");
+    } finally {
+      setAuthBusy(false);
     }
-    setAuthBusy(false);
   }
 
   function saveCustomInstructions() {
@@ -283,25 +330,35 @@ export default function Home() {
 
     setMemoryBusy(true);
     setMemoryStatus("");
-    const result = content
-      ? await supabaseClient.from("katfish_memories").upsert({ user_id: authUser.id, content }, { onConflict: "user_id" })
-      : await supabaseClient.from("katfish_memories").delete().eq("user_id", authUser.id);
-    setMemoryStatus(result.error ? result.error.message : content ? "Memory saved to your account." : "Memory cleared.");
-    if (!result.error) setMemoryText(content);
-    setMemoryBusy(false);
+    try {
+      const result = content
+        ? await supabaseClient.from("katfish_memories").upsert({ user_id: authUser.id, content }, { onConflict: "user_id" })
+        : await supabaseClient.from("katfish_memories").delete().eq("user_id", authUser.id);
+      setMemoryStatus(result.error ? result.error.message : content ? "Memory saved to your account." : "Memory cleared.");
+      if (!result.error) setMemoryText(content);
+    } catch (saveError) {
+      setMemoryStatus(saveError?.message || "Could not save your memory. Check your connection and try again.");
+    } finally {
+      setMemoryBusy(false);
+    }
   }
 
   async function clearMemory() {
     if (!supabaseClient || !authUser || memoryBusy || !window.confirm("Delete your saved Katfish memory?")) return;
     setMemoryBusy(true);
     setMemoryStatus("");
-    const { error: deleteError } = await supabaseClient.from("katfish_memories").delete().eq("user_id", authUser.id);
-    if (deleteError) setMemoryStatus(deleteError.message);
-    else {
-      setMemoryText("");
-      setMemoryStatus("Memory cleared.");
+    try {
+      const { error: deleteError } = await supabaseClient.from("katfish_memories").delete().eq("user_id", authUser.id);
+      if (deleteError) setMemoryStatus(deleteError.message);
+      else {
+        setMemoryText("");
+        setMemoryStatus("Memory cleared.");
+      }
+    } catch (deleteError) {
+      setMemoryStatus(deleteError?.message || "Could not clear your memory. Check your connection and try again.");
+    } finally {
+      setMemoryBusy(false);
     }
-    setMemoryBusy(false);
   }
 
   const saveCloudChat = useCallback(async (chat, ownerId = authUser?.id) => {
@@ -316,11 +373,18 @@ export default function Home() {
   }, [supabaseClient, authUser?.id]);
 
   useEffect(() => {
-    if (!chatsLoaded || !authReady) return;
-    if (!authUser) {
+    if (!chatsLoaded || !authReady || authUser) return;
+    localChatsRef.current = chats;
+    const persistChats = () => {
       try { localStorage.setItem("katfish-chats", JSON.stringify(chats)); } catch {}
-    }
-  }, [chats, authUser, chatsLoaded]);
+    };
+    const timer = window.setTimeout(persistChats, 300);
+    window.addEventListener("pagehide", persistChats);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("pagehide", persistChats);
+    };
+  }, [chats, authUser, authReady, chatsLoaded]);
 
   useEffect(() => {
     if (authUser || !chatsLoaded) return;
@@ -343,6 +407,10 @@ export default function Home() {
     }
 
     let cancelled = false;
+    setChats([]);
+    setProjects([]);
+    setActiveId(null);
+    setProjectFilter(null);
     setCloudChatsReady(false);
     setCloudLoadFailed(false);
     setChatSyncStatus("Loading your saved chats…");
@@ -357,7 +425,8 @@ export default function Home() {
         setCloudLoadFailed(true);
         setChatSyncStatus(`Could not load projects: ${projectLoadError.message}`);
         setCloudChatsReady(true);
-        setChats([]);
+        setProjects(localProjectsRef.current);
+        setChats(localChatsRef.current);
         return;
       }
       let cloudProjects = (projectRows || []).map((project) => ({ id: project.id, name: project.name }));
@@ -371,6 +440,8 @@ export default function Home() {
           const mergedProjects = new Map(cloudProjects.map((project) => [project.id, project]));
           localProjects.forEach((project) => mergedProjects.set(project.id, { id: project.id, name: project.name }));
           cloudProjects = Array.from(mergedProjects.values()).sort((a, b) => a.name.localeCompare(b.name));
+          localProjectsRef.current = [];
+          try { localStorage.setItem("katfish-projects", "[]"); } catch {}
         } else {
           setChatSyncStatus(`Could not import local projects: ${projectUpsert.error.message}`);
         }
@@ -387,19 +458,19 @@ export default function Home() {
         setCloudLoadFailed(true);
         setChatSyncStatus(`Could not load cloud chats: ${loadError.message}`);
         setCloudChatsReady(true);
-        setChats([]);
+        setChats(localChatsRef.current);
         return;
       }
 
       setCloudLoadFailed(false);
       setCloudChatsOwnerId(authUser.id);
-      const cloudChats = (data || []).map((chat) => ({
+      const cloudChats = normalizeChats((data || []).map((chat) => ({
         id: chat.id,
         title: chat.title || "New chat",
-        messages: Array.isArray(chat.messages) ? chat.messages : [],
+        messages: chat.messages,
         updatedAt: chat.updated_at,
         projectId: chat.project_id || null,
-      }));
+      })));
       setChats(cloudChats);
       setChatSyncStatus("Your chats are synced.");
 
@@ -425,7 +496,15 @@ export default function Home() {
       }
       setCloudChatsReady(true);
     };
-    loadCloudChats();
+    loadCloudChats().catch((loadError) => {
+      if (cancelled) return;
+      setCloudChatsOwnerId(null);
+      setCloudLoadFailed(true);
+      setProjects(localProjectsRef.current);
+      setChats(localChatsRef.current);
+      setCloudChatsReady(true);
+      setChatSyncStatus(`Could not load your cloud data: ${loadError?.message || "Check your connection and try again."}`);
+    });
     return () => { cancelled = true; };
   }, [authReady, authUser?.id, chatsLoaded, supabaseClient, saveCloudChat]);
 
@@ -433,10 +512,14 @@ export default function Home() {
     if (!authUser || !supabaseClient || !cloudChatsReady || !chatsLoaded || cloudLoadFailed || cloudChatsOwnerId !== authUser.id) return;
     let active = true;
     const timer = setTimeout(async () => {
-      const results = await Promise.all(chats.map((chat) => saveCloudChat(chat)));
-      if (!active) return;
-      const failed = results.find((result) => result.error);
-      setChatSyncStatus(failed ? `Chat sync failed: ${failed.error.message}` : "Your chats are synced.");
+      try {
+        const results = await Promise.all(chats.map((chat) => saveCloudChat(chat)));
+        if (!active) return;
+        const failed = results.find((result) => result.error);
+        setChatSyncStatus(failed ? `Chat sync failed: ${failed.error.message}` : "Your chats are synced.");
+      } catch (syncError) {
+        if (active) setChatSyncStatus(`Chat sync failed: ${syncError?.message || "Check your connection and try again."}`);
+      }
     }, 600);
     return () => { active = false; clearTimeout(timer); };
   }, [chats, authUser?.id, supabaseClient, cloudChatsReady, cloudLoadFailed, cloudChatsOwnerId, chatsLoaded, saveCloudChat]);
@@ -463,13 +546,13 @@ export default function Home() {
   }, [messages, isStreaming]);
 
   const startNewChat = useCallback(() => {
-    if (isStreaming) return;
+    if (isStreaming || isPreparing) return;
     setActiveId(null);
     setInput("");
     setError("");
     setSidebarOpen(false);
     textareaRef.current?.focus();
-  }, [isStreaming]);
+  }, [isPreparing, isStreaming]);
 
   useEffect(() => {
     const onShortcut = (event) => {
@@ -486,12 +569,18 @@ export default function Home() {
     const selectedAttachments = [...attachments];
     const typedPrompt = text.trim();
     const prompt = typedPrompt || (selectedAttachments.length ? "Please describe the attached image(s)." : "");
-    if ((!prompt && !selectedAttachments.length) || isStreaming) return;
+    if ((!prompt && !selectedAttachments.length) || isStreaming || requestLockRef.current) return;
+    if (prompt.length > 20000) {
+      setError("Messages must be 20,000 characters or fewer.");
+      return;
+    }
     if (webSearch && !typedPrompt) {
       setError("Type a question to search the web along with your image.");
       return;
     }
 
+    requestLockRef.current = true;
+    setIsPreparing(true);
     let imagePayload = [];
     try {
       imagePayload = await Promise.all(selectedAttachments.map(async (attachment) => ({
@@ -500,6 +589,8 @@ export default function Home() {
         dataUrl: await readImageAsDataUrl(attachment.file),
       })));
     } catch (readError) {
+      requestLockRef.current = false;
+      setIsPreparing(false);
       setError(readError?.message || "Could not read an attached image.");
       return;
     }
@@ -521,6 +612,17 @@ export default function Home() {
     const assistantMessage = { role: "assistant", content: "", ...(webSearch ? { sources: [] } : {}) };
     const previous = chats.find((chat) => chat.id === chatId);
     const nextMessages = [...(previous?.messages || []), userMessage];
+    let remainingContextChars = 80_000;
+    const requestMessages = [];
+    for (const message of nextMessages.slice(-60).reverse()) {
+      if (remainingContextChars <= 0) break;
+      const contentLimit = Math.min(remainingContextChars, 20_000);
+      const content = message.content.length > contentLimit
+        ? contentLimit > 1 ? `${message.content.slice(-(contentLimit - 1))}…` : "…"
+        : message.content;
+      requestMessages.unshift({ ...message, content });
+      remainingContextChars -= content.length;
+    }
     const nextChat = {
       id: chatId,
       title: previous?.title || shortTitle(prompt),
@@ -531,6 +633,7 @@ export default function Home() {
 
     setChats((current) => [nextChat, ...current.filter((chat) => chat.id !== chatId)]);
     setActiveId(chatId);
+    setIsPreparing(false);
     setIsStreaming(true);
 
     const controller = new AbortController();
@@ -557,7 +660,7 @@ export default function Home() {
       const response = await fetch("/api/chat", {
         method: "POST",
         headers,
-        body: JSON.stringify({ model, messages: nextMessages, webSearch, attachments: imagePayload, customInstructions }),
+        body: JSON.stringify({ model, messages: requestMessages, webSearch, attachments: imagePayload, customInstructions }),
         signal: controller.signal,
       });
       if (!response.ok) {
@@ -598,11 +701,13 @@ export default function Home() {
     } catch (requestError) {
       if (requestError?.name !== "AbortError") {
         setError(requestError?.msg || requestError?.message || "Something went wrong. Please try again.");
-        setChats((current) => current.map((chat) => chat.id === chatId
-          ? { ...chat, messages: chat.messages.at(-1)?.content ? chat.messages : chat.messages.slice(0, -1) }
-          : chat));
       }
+      setChats((current) => current.map((chat) => chat.id === chatId
+        ? { ...chat, messages: chat.messages.at(-1)?.content ? chat.messages : chat.messages.slice(0, -1) }
+        : chat));
     } finally {
+      requestLockRef.current = false;
+      setIsPreparing(false);
       setIsStreaming(false);
       abortRef.current = null;
     }
@@ -610,8 +715,14 @@ export default function Home() {
 
   function toggleVoiceInput() {
     if (recognitionRef.current) {
-      recognitionRef.current.stop();
-      setVoiceStatus("Voice input stopped.");
+      try {
+        recognitionRef.current.stop();
+        setVoiceStatus("Voice input stopped.");
+      } catch {
+        recognitionRef.current = null;
+        setIsListening(false);
+        setVoiceStatus("Voice input could not stop cleanly. You can continue typing or reload the page.");
+      }
       return;
     }
     if (!window.isSecureContext) {
@@ -654,7 +765,7 @@ export default function Home() {
       } else if (event.error === "audio-capture") {
         setVoiceStatus("No microphone was detected. Connect or enable a microphone, then retry.");
       } else if (event.error === "network") {
-        setVoiceStatus("Your browser’s speech service could not connect. Check your connection or try voice input in Chrome or Edge.");
+        setVoiceStatus("Your browser’s speech service could not connect. In Brave, try lowering Shields for this site and reloading; if it still fails, try Chrome or Edge or check whether your network blocks speech services.");
       } else if (event.error === "language-not-supported") {
         setVoiceStatus(`Your browser’s speech service doesn’t support ${recognition.lang}. Try changing your browser language.`);
       } else if (event.error !== "aborted") {
@@ -757,7 +868,7 @@ export default function Home() {
   }
 
   function selectChat(id) {
-    if (isStreaming) return;
+    if (isStreaming || isPreparing) return;
     setActiveId(id);
     setProjectFilter(chats.find((chat) => chat.id === id)?.projectId || null);
     setError("");
@@ -765,6 +876,7 @@ export default function Home() {
   }
 
   function showProject(projectId) {
+    if (isPreparing || isStreaming) return;
     const nextProjectId = projectId || null;
     setProjectFilter(nextProjectId);
     const currentChat = chats.find((chat) => chat.id === activeId);
@@ -772,6 +884,7 @@ export default function Home() {
   }
 
   async function createProject() {
+    if (isPreparing || isStreaming) return;
     if (projects.length >= 20) {
       setChatSyncStatus("You can create up to 20 projects.");
       return;
@@ -781,9 +894,14 @@ export default function Home() {
     const id = window.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
     const project = { id, name };
     if (authUser && supabaseClient) {
-      const { error: projectError } = await supabaseClient.from("katfish_projects").insert({ user_id: authUser.id, id, name });
-      if (projectError) {
-        setChatSyncStatus(`Could not create project: ${projectError.message}`);
+      try {
+        const { error: projectError } = await supabaseClient.from("katfish_projects").insert({ user_id: authUser.id, id, name });
+        if (projectError) {
+          setChatSyncStatus(`Could not create project: ${projectError.message}`);
+          return;
+        }
+      } catch (projectError) {
+        setChatSyncStatus(`Could not create project: ${projectError?.message || "Check your connection and try again."}`);
         return;
       }
     }
@@ -794,13 +912,19 @@ export default function Home() {
   }
 
   async function deleteProject(projectId) {
+    if (isPreparing || isStreaming) return;
     const project = projects.find((item) => item.id === projectId);
     if (!project || !window.confirm(`Delete the project “${project.name}”? Its chats will stay in All chats.`)) return;
     if (authUser && supabaseClient) {
-      const { error: projectError } = await supabaseClient.from("katfish_projects").delete()
-        .eq("user_id", authUser.id).eq("id", projectId);
-      if (projectError) {
-        setChatSyncStatus(`Could not delete project: ${projectError.message}`);
+      try {
+        const { error: projectError } = await supabaseClient.from("katfish_projects").delete()
+          .eq("user_id", authUser.id).eq("id", projectId);
+        if (projectError) {
+          setChatSyncStatus(`Could not delete project: ${projectError.message}`);
+          return;
+        }
+      } catch (projectError) {
+        setChatSyncStatus(`Could not delete project: ${projectError?.message || "Check your connection and try again."}`);
         return;
       }
     }
@@ -811,7 +935,7 @@ export default function Home() {
   }
 
   function assignChatToProject(projectId) {
-    if (!activeId) return;
+    if (!activeId || isPreparing || isStreaming) return;
     const normalized = projectId || null;
     setChats((current) => current.map((chat) => chat.id === activeId ? { ...chat, projectId: normalized, updatedAt: Date.now() } : chat));
     setProjectFilter(normalized);
@@ -861,13 +985,14 @@ export default function Home() {
     setChats((current) => current.filter((chat) => chat.id !== id));
     if (activeId === id) setActiveId(null);
     if (authUser && supabaseClient) {
-      const { error: deleteError } = await supabaseClient.from("katfish_chats").delete()
-        .eq("user_id", authUser.id).eq("id", String(id));
-      if (deleteError) {
-        if (deleted) setChats((current) => current.some((chat) => chat.id === id) ? current : [deleted, ...current]);
-        setChatSyncStatus(`Could not delete chat: ${deleteError.message}`);
-      } else {
+      try {
+        const { error: deleteError } = await supabaseClient.from("katfish_chats").delete()
+          .eq("user_id", authUser.id).eq("id", String(id));
+        if (deleteError) throw deleteError;
         setChatSyncStatus("Chat deleted from your account.");
+      } catch (deleteError) {
+        if (deleted) setChats((current) => current.some((chat) => chat.id === id) ? current : [deleted, ...current]);
+        setChatSyncStatus(`Could not delete chat: ${deleteError?.message || "Check your connection and try again."}`);
       }
     }
   }
@@ -948,7 +1073,7 @@ export default function Home() {
           <span className="brand-name">katfish<span>ai</span></span>
           <button className="icon-button mobile-close" aria-label="Close menu" onClick={() => setSidebarOpen(false)}><Icon name="close" /></button>
         </div>
-        <button className="new-chat-button" onClick={startNewChat} aria-keyshortcuts="Control+K Meta+K">
+        <button className="new-chat-button" onClick={startNewChat} aria-keyshortcuts="Control+K Meta+K" disabled={isPreparing || isStreaming}>
           <Icon name="plus" size={17} /><span>New chat</span><kbd>⌘/Ctrl K</kbd>
         </button>
         <div className="sidebar-label project-heading">PROJECTS <button type="button" className="new-project-button" onClick={createProject} aria-label="Create project" title="Create project"><Icon name="plus" size={14}/></button></div>
@@ -964,12 +1089,12 @@ export default function Home() {
         <div className="chat-list">
           {visibleChats.length === 0 ? <p className="empty-history">{normalizedChatQuery ? "No chats match your search." : projectFilter ? "No chats in this project yet." : "Your conversations will show up here."}</p> : visibleChats.map((chat) => (
             <div key={chat.id} className="history-row">
-              <button className={`history-item ${activeId === chat.id ? "history-active" : ""}`} onClick={() => selectChat(chat.id)}>
+              <button className={`history-item ${activeId === chat.id ? "history-active" : ""}`} onClick={() => selectChat(chat.id)} disabled={isPreparing || isStreaming}>
                 <Icon name="chat" size={16} /><span className="history-title">{chat.title}</span>
               </button>
               <div className="history-actions">
-                <button type="button" className="history-action" aria-label={`Rename ${chat.title}`} title="Rename chat" onClick={() => renameChat(chat.id)}><Icon name="edit" size={13} /></button>
-                <button type="button" className="history-action history-delete-action" aria-label={`Delete ${chat.title}`} title="Delete chat" onClick={(event) => deleteChat(event, chat.id)}><Icon name="trash" size={13} /></button>
+                <button type="button" className="history-action" aria-label={`Rename ${chat.title}`} title="Rename chat" onClick={() => renameChat(chat.id)} disabled={isPreparing}><Icon name="edit" size={13} /></button>
+                <button type="button" className="history-action history-delete-action" aria-label={`Delete ${chat.title}`} title="Delete chat" onClick={(event) => deleteChat(event, chat.id)} disabled={isPreparing}><Icon name="trash" size={13} /></button>
               </div>
             </div>
           ))}
@@ -1015,7 +1140,7 @@ export default function Home() {
                 </div>
               </>}
             </div>
-            <button className="header-new-chat" onClick={startNewChat}><Icon name="plus" size={16} /><span>New chat</span></button>
+            <button className="header-new-chat" onClick={startNewChat} disabled={isPreparing || isStreaming}><Icon name="plus" size={16} /><span>New chat</span></button>
           </div>
         </header>
 
@@ -1034,7 +1159,7 @@ export default function Home() {
             </div>
           ) : (
             <div className="message-list">
-              <div className="conversation-heading"><div><span className="conversation-label">{activeChat?.projectId ? projects.find((project) => project.id === activeChat.projectId)?.name || "PROJECT" : "YOUR CONVERSATION"}</span><h2>{activeChat?.title || "New chat"}</h2></div><div className="conversation-heading-actions">{activeChat && <><button type="button" className="export-chat-button" onClick={exportActiveChat} disabled={isStreaming} aria-label="Export chat as Markdown" title="Download this conversation as a Markdown file"><Icon name="download" size={14}/><span>Export</span></button><select className="chat-project-select" aria-label="Move chat to project" value={activeChat.projectId || ""} onChange={(event) => assignChatToProject(event.target.value)}><option value="">No project</option>{projects.map((project) => <option value={project.id} key={project.id}>{project.name}</option>)}</select></>}<span className="model-caption"><span className="connection-dot" /> {displayModel}</span></div></div>
+              <div className="conversation-heading"><div><span className="conversation-label">{activeChat?.projectId ? projects.find((project) => project.id === activeChat.projectId)?.name || "PROJECT" : "YOUR CONVERSATION"}</span><h2>{activeChat?.title || "New chat"}</h2></div><div className="conversation-heading-actions">{activeChat && <><button type="button" className="export-chat-button" onClick={exportActiveChat} disabled={isPreparing || isStreaming} aria-label="Export chat as Markdown" title="Download this conversation as a Markdown file"><Icon name="download" size={14}/><span>Export</span></button><select className="chat-project-select" aria-label="Move chat to project" disabled={isPreparing || isStreaming} value={activeChat.projectId || ""} onChange={(event) => assignChatToProject(event.target.value)}><option value="">No project</option>{projects.map((project) => <option value={project.id} key={project.id}>{project.name}</option>)}</select></>}<span className="model-caption"><span className="connection-dot" /> {displayModel}</span></div></div>
               {messages.map((message, index) => <article className={`message-row ${message.role === "user" ? "user-row" : "assistant-row"}`} key={`${activeId}-${index}`}>
                 {message.role === "assistant" && <div className="message-avatar"><Icon name="spark" size={17} /></div>}
                 <div className="message-content"><span className="message-author">{message.role === "user" ? "You" : "Katfish"}{message.webSearch && <span className="searched-badge">· Web search</span>}</span><div className={`message-text ${message.role === "assistant" ? "assistant-markdown" : ""}`}>{message.content ? message.role === "assistant" ? <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ a: ({ children, href }) => <a href={href} target="_blank" rel="noreferrer">{children}</a>, img: ({ alt }) => <span className="markdown-image-alt">[Image: {alt || "external image"}]</span> }}>{message.content}</ReactMarkdown> : message.content : isStreaming && index === messages.length - 1 ? <span className="typing-dots"><i/><i/><i/></span> : ""}</div>{message.role === "assistant" && message.content && <button type="button" className={`speak-button ${speakingMessageId === `${activeId}-${index}` ? "speak-button-active" : ""}`} onClick={() => toggleReadAloud(`${activeId}-${index}`, message.content)} aria-label={speakingMessageId === `${activeId}-${index}` ? "Stop spoken reply" : "Read reply aloud"}><Icon name="volume" size={14}/><span>{speakingMessageId === `${activeId}-${index}` ? "Stop" : "Read aloud"}</span></button>}{message.role === "assistant" && message.sources?.length > 0 && <div className="source-list"><span className="source-list-label">SOURCES</span>{message.sources.map((source, sourceIndex) => <a className="source-card" key={`${source.url}-${sourceIndex}`} href={source.url} target="_blank" rel="noreferrer"><span className="source-number">{sourceIndex + 1}</span><span className="source-info"><strong>{source.title}</strong><small>{source.url.replace(/^https?:\/\//, "").split("/")[0]}</small></span><Icon name="arrow" size={13} /></a>)}</div>}</div>
@@ -1049,10 +1174,10 @@ export default function Home() {
           {error && <div className="error-banner"><span>{error}</span><button onClick={() => setError("")}>Dismiss</button></div>}
           <form className="composer" onSubmit={onSubmit}>
             <input ref={imageInputRef} className="hidden-file-input" type="file" accept="image/jpeg,image/png,image/webp,image/gif" multiple onChange={onImageFilesSelected} aria-label="Choose images to attach" />
-            {attachments.length > 0 && <div className="image-attachment-strip">{attachments.map((attachment) => <div className="image-attachment-chip" key={attachment.id}><img src={attachment.previewUrl} alt=""/><span title={attachment.file.name}>{attachment.file.name}</span><button type="button" onClick={() => removeImageAttachment(attachment.id)} aria-label={`Remove ${attachment.file.name}`}><Icon name="close" size={13}/></button></div>)}</div>}
-            <textarea ref={textareaRef} value={input} onChange={(event) => setInput(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); onSubmit(event); } }} placeholder="Ask anything, or just start typing…" rows={1} aria-label="Message Katfish" />
-            <div className="composer-footer"><div className="composer-tools"><button type="button" className={`voice-toggle ${isListening ? "voice-toggle-active" : ""}`} onClick={toggleVoiceInput} disabled={isStreaming} aria-pressed={isListening} aria-label={isListening ? "Stop voice input" : "Start voice input"} title="Voice input uses your browser’s speech recognition; audio may be processed by your browser provider."><Icon name="mic" size={15}/></button><button type="button" className="image-upload-toggle" onClick={() => imageInputRef.current?.click()} disabled={!canAttachImages || isStreaming} title={canAttachImages ? "Attach up to three images" : "Choose an OpenRouter model marked Vision first"} aria-label="Attach images"><Icon name="paperclip" size={15}/></button><button type="button" className={`search-toggle ${webSearch ? "search-toggle-active" : ""}`} onClick={() => setWebSearch((enabled) => !enabled)} aria-pressed={webSearch} title={webSearch ? "Turn web search off" : "Search the web for this question"}><Icon name="globe" size={14} /><span>Search</span></button><span className="composer-hint"><span className="hint-spark">✦</span> Curious minds welcome <span className="shortcut-hint">↵ to send · shift + ↵ for a new line</span></span></div>
-              {isStreaming ? <button type="button" className="send-button stop-button" onClick={() => abortRef.current?.abort()} aria-label="Stop generating"><span className="stop-square" /></button> : <button type="submit" className="send-button" disabled={!input.trim() && !attachments.length} aria-label="Send message"><Icon name="send" size={17} /></button>}
+            {attachments.length > 0 && <div className="image-attachment-strip">{attachments.map((attachment) => <div className="image-attachment-chip" key={attachment.id}><img src={attachment.previewUrl} alt=""/><span title={attachment.file.name}>{attachment.file.name}</span><button type="button" onClick={() => removeImageAttachment(attachment.id)} disabled={isPreparing || isStreaming} aria-label={`Remove ${attachment.file.name}`}><Icon name="close" size={13}/></button></div>)}</div>}
+            <textarea ref={textareaRef} value={input} onChange={(event) => setInput(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); onSubmit(event); } }} placeholder="Ask anything, or just start typing…" rows={1} maxLength={20000} disabled={isPreparing} aria-label="Message Katfish" />
+            <div className="composer-footer"><div className="composer-tools"><button type="button" className={`voice-toggle ${isListening ? "voice-toggle-active" : ""}`} onClick={toggleVoiceInput} disabled={isPreparing || isStreaming} aria-pressed={isListening} aria-label={isListening ? "Stop voice input" : "Start voice input"} title="Voice input uses your browser’s speech recognition; audio may be processed by your browser provider."><Icon name="mic" size={15}/></button><button type="button" className="image-upload-toggle" onClick={() => imageInputRef.current?.click()} disabled={!canAttachImages || isPreparing || isStreaming} title={canAttachImages ? "Attach up to three images" : "Choose an OpenRouter model marked Vision first"} aria-label="Attach images"><Icon name="paperclip" size={15}/></button><button type="button" className={`search-toggle ${webSearch ? "search-toggle-active" : ""}`} onClick={() => setWebSearch((enabled) => !enabled)} disabled={isPreparing} aria-pressed={webSearch} title={webSearch ? "Turn web search off" : "Search the web for this question"}><Icon name="globe" size={14} /><span>Search</span></button><span className="composer-hint"><span className="hint-spark">✦</span> Curious minds welcome <span className="shortcut-hint">↵ to send · shift + ↵ for a new line</span></span></div>
+              {isStreaming ? <button type="button" className="send-button stop-button" onClick={() => abortRef.current?.abort()} aria-label="Stop generating"><span className="stop-square" /></button> : <button type="submit" className="send-button" disabled={isPreparing || (!input.trim() && !attachments.length)} aria-label="Send message"><Icon name="send" size={17} /></button>}
             </div>
           </form>
           {voiceStatus && <p className={`voice-status ${isListening ? "voice-status-listening" : ""}`} role="status" aria-live="polite">{voiceStatus}</p>}
