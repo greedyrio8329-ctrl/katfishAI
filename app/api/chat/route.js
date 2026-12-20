@@ -4,7 +4,7 @@ import { getGroqFreeModels, GROQ_FREE_MODELS } from "../../../lib/groq.js";
 import { SYSTEM_PROMPT } from "../../../lib/prompts.js";
 import { searchWeb } from "../../../lib/tavily.js";
 import { invokeTextModel } from "../../../lib/model-provider.js";
-import { runAllMind } from "../../../lib/all-mind.js";
+import { createAllMindResponse } from "../../../lib/all-mind-response.js";
 import { getUserScopedSupabaseClient } from "../../../lib/supabase-server.js";
 
 export const runtime = "nodejs";
@@ -214,59 +214,18 @@ export async function POST(request) {
   }
   const systemPrompt = promptParts.join("\n\n");
   if (isAllMind) {
-    const candidatesPromise = await Promise.all([
+    const candidateGroups = await Promise.all([
       process.env.OPENROUTER_API_KEY ? getFreeTextModels() : Promise.resolve([]),
       process.env.GROQ_API_KEY ? getGroqFreeModels() : Promise.resolve([]),
     ]);
-    const candidates = [...candidatesPromise[0], ...candidatesPromise[1]];
-    const streamController = new AbortController();
-    const abortFromRequest = () => streamController.abort(request.signal.reason);
-    if (request.signal.aborted) abortFromRequest();
-    else request.signal.addEventListener("abort", abortFromRequest, { once: true });
-    const encoder = new TextEncoder();
-    const eventStream = new ReadableStream({
-      async start(controller) {
-        const write = (event) => controller.enqueue(encoder.encode(`data: ${JSON.stringify({ katfish_all_mind: event })}\n\n`));
-        try {
-          for await (const event of runAllMind({
-            models: candidates,
-            messages: safeMessages,
-            systemPrompt,
-            preferredModelId: model,
-            signal: streamController.signal,
-            invokeModel: invokeTextModel,
-          })) {
-            if (event.type === "result") {
-              if (sources.length) write({ type: "sources", sources });
-              const answer = event.answer;
-              for (let offset = 0; offset < answer.length; offset += 600) {
-                controller.enqueue(encoder.encode(`data: ${JSON.stringify({ choices: [{ delta: { content: answer.slice(offset, offset + 600) } }] })}\n\n`));
-              }
-              write({ type: "result_meta", participating: event.participating, failed: event.failed });
-            } else {
-              write(event);
-            }
-          }
-          controller.close();
-        } catch (error) {
-          if (!streamController.signal.aborted) {
-            write({ type: "error", message: error?.message || "ALL-MIND orchestration failed." });
-            controller.close();
-          } else {
-            try { controller.close(); } catch {}
-          }
-        } finally {
-          request.signal.removeEventListener("abort", abortFromRequest);
-        }
-      },
-      cancel(reason) {
-        streamController.abort(reason);
-        request.signal.removeEventListener("abort", abortFromRequest);
-      },
-    });
-    return new Response(eventStream, {
-      status: 200,
-      headers: { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache, no-transform", Connection: "keep-alive" },
+    return createAllMindResponse({
+      models: [...candidateGroups[0], ...candidateGroups[1]],
+      messages: safeMessages,
+      systemPrompt,
+      preferredModelId: model,
+      requestSignal: request.signal,
+      sources,
+      invokeModel: invokeTextModel,
     });
   }
   const lastUserIndex = safeMessages.findLastIndex((message) => message.role === "user");
