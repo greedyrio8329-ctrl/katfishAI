@@ -292,11 +292,11 @@ button { color: inherit; }
 .all-mind-count { color: #a7b5c8; font-size: 9px; text-align: right; }
 .all-mind-model-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
 .all-mind-model-card { display: flex; min-width: 0; align-items: flex-start; gap: 9px; padding: 9px 10px; border: 1px solid #253348; border-radius: 9px; background: #0c1420bb; transition: border-color .2s, background .2s; }
-.all-mind-model-card.status-pass1, .all-mind-model-card.status-pass1_complete { border-color: #285c70; background: #102332c9; }
+.all-mind-model-card.status-pass1, .all-mind-model-card.status-pass1_complete, .all-mind-model-card.status-pass2 { border-color: #285c70; background: #102332c9; }
 .all-mind-model-card.status-complete { border-color: #24634f; background: #10271fc9; }
 .all-mind-model-card.status-failed { border-color: #673d4b; background: #291820b9; }
 .all-mind-model-indicator { flex: 0 0 7px; width: 7px; height: 7px; margin-top: 4px; border-radius: 50%; background: #536276; }
-.status-pass1 .all-mind-model-indicator, .status-pass1_complete .all-mind-model-indicator { background: #60d9ff; box-shadow: 0 0 9px #60d9ff; animation: all-mind-pulse 1.2s infinite; }
+.status-pass1 .all-mind-model-indicator, .status-pass1_complete .all-mind-model-indicator, .status-pass2 .all-mind-model-indicator { background: #60d9ff; box-shadow: 0 0 9px #60d9ff; animation: all-mind-pulse 1.2s infinite; }
 .status-complete .all-mind-model-indicator { background: #64ffc0; box-shadow: 0 0 9px #64ffc0aa; }
 .status-failed .all-mind-model-indicator { background: #ff829e; box-shadow: 0 0 8px #ff829e77; }
 .all-mind-model-copy { display: flex; min-width: 0; flex-direction: column; gap: 4px; }
