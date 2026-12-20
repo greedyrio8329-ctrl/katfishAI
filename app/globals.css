@@ -307,6 +307,7 @@ button { color: inherit; }
 .synthesis-running { background: #7ce7ff; box-shadow: 0 0 9px #7ce7ff; animation: all-mind-pulse 1s infinite; }
 .synthesis-complete { background: #64ffc0; box-shadow: 0 0 8px #64ffc0aa; }
 .synthesis-failed { background: #ff829e; }
+.synthesis-partial { background: #ffc86b; box-shadow: 0 0 8px #ffc86b77; }
 .all-mind-disclosure { margin: 9px 0 0; color: #ffb1c0; font-size: 9px; line-height: 1.5; }
 .all-mind-footnote { margin: 9px 0 0; color: #78899f; font-size: 8px; line-height: 1.5; }
 @keyframes all-mind-pulse { 50% { opacity: .5; filter: brightness(.8); } }
